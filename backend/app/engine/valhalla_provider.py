@@ -34,7 +34,7 @@ class ValhallaRoutingProvider(RoutingProvider):
         targets: Mapping[str, tuple[float, float]],
         client: httpx.Client,
         *,
-        driving_peak_factor: float = 1.35,
+        driving_peak_factor: float = 1.75,
         batch_size: int = 50,
     ):
         if not 1 <= batch_size <= 50:

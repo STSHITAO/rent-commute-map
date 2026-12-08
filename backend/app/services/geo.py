@@ -1,6 +1,7 @@
 """Local coordinate conversion and WGS-84 spherical distances."""
 
-from math import cos, pi, radians, sin, sqrt
+from math import atan2, cos, hypot, pi, radians, sin, sqrt
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -57,3 +58,37 @@ def gcj02_to_wgs84(lng: float, lat: float) -> tuple[float, float]:
         estimate_lng -= error_lng
         estimate_lat -= error_lat
     return estimate_lng, estimate_lat
+
+
+CoordType = Literal["wgs84", "gcj02", "bd09"]
+BD_SCALE = pi * 3000 / 180
+
+
+def gcj02_to_bd09(lng: float, lat: float) -> tuple[float, float]:
+    """Convert GCJ-02 to BD-09 using the local reference equations."""
+    radius = hypot(lng, lat) + 0.00002 * sin(lat * BD_SCALE)
+    angle = atan2(lat, lng) + 0.000003 * cos(lng * BD_SCALE)
+    return radius * cos(angle) + 0.0065, radius * sin(angle) + 0.006
+
+
+def bd09_to_gcj02(lng: float, lat: float) -> tuple[float, float]:
+    x, y = lng - 0.0065, lat - 0.006
+    radius = hypot(x, y) - 0.00002 * sin(y * BD_SCALE)
+    angle = atan2(y, x) - 0.000003 * cos(x * BD_SCALE)
+    return radius * cos(angle), radius * sin(angle)
+
+
+def bd09_to_wgs84(lng: float, lat: float) -> tuple[float, float]:
+    return gcj02_to_wgs84(*bd09_to_gcj02(lng, lat))
+
+
+def wgs84_to_bd09(lng: float, lat: float) -> tuple[float, float]:
+    return gcj02_to_bd09(*wgs84_to_gcj02(lng, lat))
+
+
+def to_wgs84(lng: float, lat: float, coord_type: CoordType) -> tuple[float, float]:
+    if coord_type == "gcj02":
+        return gcj02_to_wgs84(lng, lat)
+    if coord_type == "bd09":
+        return bd09_to_wgs84(lng, lat)
+    return lng, lat

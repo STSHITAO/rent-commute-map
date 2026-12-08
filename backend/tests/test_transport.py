@@ -187,7 +187,7 @@ def test_fastapi_normalizes_coordinates_and_serializes_display_fields(matrix_dir
     }
     assert response.status_code == 200, response.text
     result = response.json()["best_value"]
-    assert result["total_commute_minutes"] == pytest.approx(13.5)
+    assert result["total_commute_minutes"] == pytest.approx(17.5)
     assert result["community"]["longitude"] == pytest.approx(121.0)
     assert result["community"]["gcj02_lng"] == pytest.approx(payload["candidates"][0]["longitude"])
     assert result["commutes"][0]["workplace"]["gcj02_lat"] == pytest.approx(
