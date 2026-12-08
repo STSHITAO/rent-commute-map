@@ -1,0 +1,9 @@
+﻿refs/
+data/raw/
+*.osm.pbf
+*.db
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+data/valhalla/

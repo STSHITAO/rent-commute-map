@@ -1,0 +1,8 @@
+fastapi
+pydantic>=2.0,<3.0
+numpy
+h3>=4.0,<5.0
+pytest
+httpx
+osmium>=4.3,<5.0
+uvicorn

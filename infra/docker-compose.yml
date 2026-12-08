@@ -1,0 +1,21 @@
+services:
+  valhalla:
+    image: ghcr.io/gis-ops/docker-valhalla/valhalla:latest
+    ports:
+      - "8002:8002"
+    volumes:
+      - ../data/valhalla:/custom_files
+    environment:
+      server_threads: "2"
+      serve_tiles: "True"
+      use_tiles_ignore_pbf: "False"
+      build_elevation: "False"
+      build_admins: "False"
+      build_time_zones: "False"
+      build_transit: "False"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8002/status"]
+      start_period: 15m
+      interval: 15s
+      timeout: 5s
+      retries: 3
