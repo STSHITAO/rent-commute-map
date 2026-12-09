@@ -5,6 +5,8 @@ import csv
 import hashlib
 import io
 import json
+import sqlite3
+from contextlib import closing
 import sys
 import unicodedata
 from collections import Counter, defaultdict
@@ -22,6 +24,7 @@ from backend.app.db.rent_store import (
     DEFAULT_DB, City, DataTier, RoomType, RentStore, SnapshotData,
 )
 from backend.app.db.raw_store import DEFAULT_RAW_DB, RawObservationStore
+from backend.app.db.release_files import atomic_json
 from backend.app.db.rent_contract import CollectionBatch
 from backend.app.engine.metro_provider import MetroNetwork
 from backend.app.services.geo import CoordType, Coordinates, Point, distance_km, to_wgs84
@@ -280,6 +283,29 @@ def _rows_from_bytes(data, suffix):
         raise ValueError("Expected CSV or JSONL")
 
 
+def export_transport_catalog(path: Path, config, catalog_version: str) -> dict:
+    if not catalog_version.strip():
+        raise ValueError("Catalog version is required")
+    uri = path.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute(
+            """SELECT community_id, lat, lng FROM community_catalog
+               WHERE city=? AND catalog_version=? AND verification_status='verified'
+               ORDER BY community_id""",
+            (config.city_id, catalog_version),
+        )
+        items = []
+        for row in rows:
+            point = Point(lat=row["lat"], lng=row["lng"])
+            if not config.contains_point(point):
+                raise ValueError("Verified catalog contains a point outside the configured service area")
+            items.append({"community_id": row["community_id"], "point": {"lat": point.lat, "lng": point.lng}})
+    if not items:
+        raise ValueError("No verified communities found for the requested city and catalog version")
+    return {"city": config.city_id, "catalog_version": catalog_version, "communities": items}
+
+
 def _local_json(path):
     return json.loads(path.read_text(encoding="utf-8-sig"))
 
@@ -293,6 +319,10 @@ def main() -> int:
     catalog = commands.add_parser("import-catalog")
     catalog.add_argument("--city", required=True)
     catalog.add_argument("--input", type=Path, required=True, help="JSON array of reviewed catalog entries")
+    transport = commands.add_parser("export-transport-catalog")
+    transport.add_argument("--city", required=True)
+    transport.add_argument("--catalog-version", required=True)
+    transport.add_argument("--output", type=Path, required=True)
     batch = commands.add_parser("import-batch")
     batch.add_argument("--batch", type=Path, required=True, help="Reviewed batch metadata JSON")
     batch.add_argument("--input", type=Path, required=True, help="Local CSV or JSONL observations")
@@ -309,7 +339,16 @@ def main() -> int:
     args = parser.parse_args()
     if args.mode != "legacy-demo":
         try:
-            store = RawObservationStore(args.raw_db, CityConfigRegistry.load(args.config_dir), SourceRegistry.load(args.sources))
+            configs = CityConfigRegistry.load(args.config_dir)
+            if args.mode == "export-transport-catalog":
+                if args.output.resolve() == args.raw_db.resolve():
+                    raise ValueError("The export must not overwrite the raw database")
+                result = export_transport_catalog(args.raw_db, configs[args.city], args.catalog_version)
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                atomic_json(args.output, result)
+                print(json.dumps({"exported": len(result["communities"]), "catalog_version": args.catalog_version}))
+                return 0
+            store = RawObservationStore(args.raw_db, configs, SourceRegistry.load(args.sources))
             if args.mode == "import-catalog":
                 result = {"catalog_entries": store.import_catalog(args.city, _local_json(args.input))}
             elif args.mode == "import-batch":
@@ -319,7 +358,7 @@ def main() -> int:
                 corrections = _local_json(args.corrections) if args.corrections else None
                 store.resolve(args.unmatched_id, args.community_id, corrections=corrections)
                 result = {"status": "matched"}
-        except (ValueError, KeyError, OSError) as error:
+        except (ValueError, KeyError, OSError, sqlite3.Error) as error:
             # Pydantic errors include raw input by default. CLI diagnostics keep that payload local.
             if isinstance(error, ValidationError):
                 parser.error("; ".join(f"{item['loc']}: {item['type']}" for item in error.errors(include_input=False)))

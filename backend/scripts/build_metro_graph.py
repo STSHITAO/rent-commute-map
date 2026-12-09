@@ -255,14 +255,23 @@ def component_sizes(matrix):
     return sorted(sizes, reverse=True)
 
 
-def build_city(config: CityConfig, routes, raw_stops, evidence, version: str, inputs=()):
-    if evidence["schema_version"] != 1 or evidence["city"] != config.city_id:
-        raise ValueError("Unexpected transfer evidence schema or city")
+def select_city_inputs(config: CityConfig, routes, raw_stops):
     routes = list(_select_routes(config, routes, raw_stops))
     stops = {
         _stop_id(key): raw_stops[key] for route in routes for key in route.stops
         if key in raw_stops and raw_stops[key].name and config.contains_point(raw_stops[key].point)
     }
+    return routes, stops
+
+
+def line_id(route):
+    return route.ref or re.split(r"[:：]", route.name, maxsplit=1)[0]
+
+
+def build_city(config: CityConfig, routes, raw_stops, evidence, version: str, inputs=()):
+    if evidence.get("schema_version") != 1 or evidence.get("city") != config.city_id:
+        raise ValueError("Expected finalized transfer evidence with a matching schema and city")
+    routes, stops = select_city_inputs(config, routes, raw_stops)
     stations, index, groups = _stations(config, stops, evidence)
     states, edges = {}, []
     states_at_stop = defaultdict(list)
@@ -271,7 +280,7 @@ def build_city(config: CityConfig, routes, raw_stops, evidence, version: str, in
         pattern = route.relation_id
         if not pattern:
             raise ValueError("A directed service pattern needs a stable relation ID")
-        line = route.ref or re.split(r"[:：]", route.name, maxsplit=1)[0]
+        line = line_id(route)
         if not line:
             raise ValueError(f"Unnamed OSM route {pattern}")
         sequence = [_stop_id(key) for key in route.stops]
@@ -402,6 +411,7 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--config-dir", type=Path, default=DEFAULT_CONFIG_DIR)
     parser.add_argument("--source-dir", type=Path, default=ROOT / "data" / "valhalla")
+    parser.add_argument("--input", nargs="+", type=Path, help="Explicit local OSM extracts")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "data" / "processed")
     parser.add_argument("--evidence-dir", type=Path)
     parser.add_argument("--catalog", type=Path)
@@ -421,7 +431,7 @@ def main():
     if not evidence_file.is_relative_to(evidence_dir):
         parser.error("Transfer evidence path escapes its configured directory")
     evidence = read_json(evidence_file)
-    files = [latest_extract(args.source_dir, prefix) for prefix in config.metro_build.extract_ids]
+    files = args.input or [latest_extract(args.source_dir, prefix) for prefix in config.metro_build.extract_ids]
     routes, stops = read_extracts(files)
     metro = build_city(config, routes, stops, evidence, args.version, files)
     places = build_places(config, metro, read_json(args.public_places) if args.public_places else [], args.version)

@@ -1,6 +1,7 @@
 """Evaluate independent, local WGS-84 door-to-door observations against a metro artifact."""
 
 import argparse
+import csv
 from dataclasses import asdict, dataclass
 from math import inf, isfinite
 from pathlib import Path
@@ -60,19 +61,40 @@ def evaluate_truth(config, planner, evidence, metro_version):
     return TruthReport(config.city_id, metro_version, evidence["version"], len(seen), len(errors), missing, mae, p90, passed)
 
 
+def load_truth(path, city, csv_version=None):
+    if path.suffix.lower() != ".csv":
+        return read_json(path)
+    if not csv_version:
+        raise ValueError("CSV truth input requires --truth-version")
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        cases = [
+            {"case_id": row["case_id"], "source_id": row["source_id"],
+             "home": {"lat": float(row["home_lat"]), "lng": float(row["home_lng"])},
+             "workplace": {"lat": float(row["workplace_lat"]), "lng": float(row["workplace_lng"])},
+             "observed_minutes": float(row["observed_minutes"])}
+            for row in csv.DictReader(source)
+        ]
+    return {"schema_version": 1, "city": city, "version": csv_version, "cases": cases}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--city", required=True)
     parser.add_argument("--config-dir", type=Path, default=DEFAULT_CONFIG_DIR)
     parser.add_argument("--metro", type=Path, required=True)
     parser.add_argument("--truth", type=Path, required=True)
+    parser.add_argument("--truth-version", help="Evidence version for CSV truth input")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     config = CityConfigRegistry.load(args.config_dir).get(args.city)
     network = MetroNetwork.load(args.metro)
     if not config or network.city != args.city or not network.version:
         parser.error("Expected a city config and a matching versioned metro artifact")
-    report = evaluate_truth(config, MetroProvider(network, config), read_json(args.truth), network.version)
+    try:
+        evidence = load_truth(args.truth, args.city, args.truth_version)
+        report = evaluate_truth(config, MetroProvider(network, config), evidence, network.version)
+    except (ValueError, KeyError, OSError) as error:
+        parser.error(str(error))
     write_artifact(args.report, asdict(report))
     return 0 if report.passed else 1
 

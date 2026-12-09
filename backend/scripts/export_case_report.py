@@ -1,277 +1,291 @@
-"""Export four repeatable metro optimization cases as Leaflet HTML and Markdown."""
+"""Export redacted, offline case reports from a pinned immutable release."""
 
 import argparse
 import html
 import json
+import re
 from pathlib import Path
 
-import h3
-import numpy as np
+import yaml
 from fastapi.testclient import TestClient
 
-from backend.app.db.rent_store import RentStore
-from backend.app.engine.metro_provider import MetroNetwork
-from backend.app.main import DATA_DIR, create_app
-from backend.app.services.geo import Point, distances_km
-
-ROOT = Path(__file__).resolve().parents[2]
-CASES = (
-    ("shanghai-lujiazui-caohejing", "shanghai", "上海 · 陆家嘴 × 漕河泾开发区", "陆家嘴", "漕河泾开发区", 7500),
-    ("shanghai-renminguangchang-zhangjiang", "shanghai", "上海 · 人民广场 × 张江高科", "人民广场", "张江高科", 7000),
-    ("nanjing-xinjiekou-ruanjiandadao", "nanjing", "南京 · 新街口 × 软件大道", "新街口", "软件大道", 4500),
-    ("nanjing-yuantong-xianlin", "nanjing", "南京 · 元通 × 仙林中心", "元通", "仙林中心", 4200),
-)
-CATEGORIES = (
-    ("lowest_rent", "租金最低"), ("shortest_commute", "通勤最短"),
-    ("most_balanced", "通勤最均衡"), ("best_value", "广义成本最低"),
-)
-METHOD = (
-    "租金取本地演示库的统计值，来源层级在标题中标明。通勤为地铁矩阵的静态估算。"
-    "每人单程上限 60 分钟，两人合计上限 90 分钟，时间价值均为 40 元/小时。"
-    "票价保持未知，综合成本最低暂不可用。"
-)
+from backend.app.config.city_config import DEFAULT_CONFIG_DIR, CityConfigRegistry, _UniqueLoader
+from backend.app.config.source_registry import DEFAULT_SOURCE_REGISTRY, SourceRegistry
+from backend.app.main import ROOT, create_app
+from backend.app.schemas.optimize import OptimizeRequest
+from backend.app.services.geo import Point
+from backend.scripts.build_metro_graph import read_json
+from backend.scripts.import_fare_evidence import StationResolver
+from backend.scripts.release_audit import open_release, protect_outputs
 
 
-def _workplace(network: MetroNetwork, name: str) -> dict:
-    point = network.points[network.names.index(name)]
-    return {
-        "name": name, "longitude": point.lng, "latitude": point.lat,
-        "max_commute_minutes": 60, "time_value_yuan_per_hour": 40,
-    }
+BANNER = "非生产验收快照"
+CATEGORIES = (("lowest_rent", "租金最低"), ("shortest_commute", "通勤最短"),
+              ("most_balanced", "通勤最均衡"), ("best_value", "广义成本最低"))
+SEGMENTS = {"home_walk": "住宅接驳", "initial_wait": "进站候车", "ride": "乘车",
+            "transfer": "换乘", "work_walk": "工作地接驳", "direct_walk": "核验直走"}
+FIELDS = {"budget": "预算", "person_time": "个人通勤", "total_time": "总通勤", "home_walk": "住宅步行"}
+STATUS = {"OK": "有可行方案", "NO_FEASIBLE": "无解", "INSUFFICIENT_DATA": "数据不足",
+          "OUTSIDE_SERVICE_AREA": "工作地超出服务范围", "ROUTING_UNAVAILABLE": "算路不可用",
+          "PARTIAL_ROUTING": "部分算路失败"}
+PAYBACK = {"recoverable": "可回本", "not_recoverable": "无法回本", "insufficient_cost_data": "成本数据不足"}
 
 
-def _money(amount: float, *, signed: bool = False) -> str:
-    return (f"{amount:+,.2f}" if signed else f"{amount:,.2f}").rstrip("0").rstrip(".")
+def load_cases(path):
+    if path.suffix.lower() in {".yaml", ".yml"}:
+        items = yaml.load(path.read_text(encoding="utf-8-sig"), Loader=_UniqueLoader)
+    else:
+        items = read_json(path)
+    if not isinstance(items, list) or not items:
+        raise ValueError("Expected a nonempty array of cases")
+    ids = set()
+    for item in items:
+        if (not isinstance(item, dict) or item.keys() != {"id", "request"} or
+                not isinstance(item["id"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", item["id"])
+                or not isinstance(item["request"], dict) or item["id"] in ids):
+            raise ValueError("Each case needs a unique filename-safe id and an optimization request")
+        ids.add(item["id"])
+    return items
 
 
-def _comparison_rows(result: dict) -> list[list[str]]:
-    baseline = result["baseline_monthly_rent"]
-    rows = [[
-        "几何中点基准", "中点周边同户型样本", _money(baseline) if baseline is not None else "—", "—", "—", "—",
-    ]]
-    for key, label in CATEGORIES:
-        recommendation = result[key]
-        if recommendation is None:
-            reason = "综合成本暂不可用" if key == "best_value" else "无满足约束的小区"
-            rows.append([label, reason, "—", "—", "—", "—"])
+def build_request(case, network, aliases=None):
+    body = dict(case["request"])
+    workplaces = []
+    resolver = StationResolver(network.stations if network else (), aliases)
+    public_names = []
+    for raw in body["workplaces"]:
+        work = dict(raw)
+        name, key = work.pop("station_name", None), work.pop("station_id", None)
+        if name or key:
+            if {"lat", "lng", "coord_type"} & work.keys():
+                raise ValueError("Use either a public station selector or a point in each case workplace")
+            station = resolver.stations[resolver.resolve(name, key)]
+            point = Point(lat=station.point.lat, lng=station.point.lng)
+            work.update(lat=point.lat, lng=point.lng, coord_type="wgs84")
+            public_names.append(station.name)
+        work["name"] = f"工作地 {work['workplace_id']}"
+        workplaces.append(work)
+    return OptimizeRequest.model_validate({**body, "workplaces": workplaces}).model_dump(mode="json"), public_names
+
+
+def _value(value):
+    if value is None:
+        return "未知"
+    if isinstance(value, (float, int)):
+        return f"{value:,.2f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def _table(title, columns, rows):
+    return title, columns, rows
+
+
+def _route_segments(client, request, result, network):
+    cache = {}
+    names = {station.station_id: station.name for station in network.stations} if network else {}
+    work = {item["workplace_id"]: item for item in request["workplaces"]}
+    for scheme in result["schemes"].values():
+        if scheme is None:
             continue
-        community = recommendation["community"]
-        commute = [entry["commute_minutes"] for entry in recommendation["commutes"]]
-        rows.append([
-            label, community["name"], _money(community["monthly_rent"]),
-            _money(baseline - community["monthly_rent"], signed=True) if baseline is not None else "—",
-            " / ".join(f"{value:.1f}" for value in commute),
-            f"{recommendation['total_commute_minutes']:.1f}",
-        ])
-    return rows
-
-
-HEADERS = ["方案", "小区或位置", "月租（元）", "月省租金（元）", "单程通勤 A / B（分钟）", "合计（分钟）"]
-
-
-def _markdown(title, budget, result, rows):
-    header = " | ".join(HEADERS)
-    divider = " | ".join(["---"] * len(HEADERS))
-    lines = [" | ".join(row) for row in rows]
-    all_rows = "\n".join(f"| {line} |" for line in (header, divider, *lines))
-    return (
-        f"# {title}\n\n"
-        f"两居月租预算 **{budget:,} 元**。快照月份 **{result['snapshot_month']}**。\n\n"
-        f"{METHOD}\n\n{all_rows}\n\n"
-        f"地图展示 {len(result['coarse_heatmap'])} 个租金网格。"
-        "理论基准仅比较租金，取中点周边同户型小区参考租金的中位数。\n"
-    )
-
-
-def _map_data(result, workplaces, rows):
-    return {
-        "workplaces": [[point["latitude"], point["longitude"], point["name"]] for point in workplaces],
-        "midpoint": [result["midpoint"]["latitude"], result["midpoint"]["longitude"], rows[0][2]],
-        # Use the WGS-84 H3 boundary for OSM instead of GCJ-02 API display points.
-        "cells": [{
-            "id": row["h3_cell"], "boundary": h3.cell_to_boundary(row["h3_cell"]),
-            "rent": row["rent_median"], "saving": row["monthly_rent_savings"],
-            "total": row["total_commute_minutes"], "feasible": row["feasible"],
-        } for row in result["coarse_heatmap"]],
-        "recommendations": [{
-            "point": [choice["community"]["latitude"], choice["community"]["longitude"]],
-            "name": choice["community"]["name"], "label": label, "row": row,
-        } for (key, label), row in zip(CATEGORIES, rows[1:], strict=True) if (choice := result[key])],
-    }
-
-
-def _html(title, budget, result, workplaces, rows):
-    safe_title = html.escape(title)
-    table_head = "".join(f"<th scope='col'>{html.escape(title)}</th>" for title in HEADERS)
-    table_rows = "".join(
-        "<tr>" + "".join(f"<td>{html.escape(value)}</td>" for value in row) + "</tr>" for row in rows
-    )
-    data = json.dumps(_map_data(result, workplaces, rows), ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
-    return f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{safe_title}</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
- integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-<style>
-body {{ background:#f3f5f2; color:#1b2a23; font:15px/1.55 system-ui,sans-serif; margin:0; }}
-main {{ max-width:1200px; margin:auto; padding:26px clamp(16px,4vw,48px) 52px; }}
-h1 {{ line-height:1.2; margin:0 0 10px; }} p {{ margin:8px 0 16px; }}
-#map {{ height:clamp(360px,60vh,740px); border:1px solid #a6b4a8; border-radius:8px; background:#e4eae4; }}
-div.table {{ overflow-x:auto; }} table {{ background:white; width:100%; border-collapse:collapse; }}
-th,td {{ padding:9px 12px; text-align:left; border-bottom:1px solid #dde6dd; white-space:nowrap; }}
-th {{ background:#dde6dd; }} .legend {{ font-size:.9em; }}
-</style>
-</head>
-<body><main>
-<h1>{safe_title}</h1>
-<p>两居预算 {budget:,} 元 / 月 · {html.escape(result["snapshot_month"])} · {html.escape(result["data_tier"])}</p>
-<p>{METHOD}</p>
-<div id="map" aria-label="通勤与租金交互地图">加载交互地图需要连接 Leaflet 资源。通过本地 HTTP 打开可加载 OSM 底图。</div>
-<p class="legend">绿色网格表示月租低于中点基准，橙色表示高于基准。虚线表示网格内未发现满足硬约束的小区。蓝色为工作地，深灰色为中点，紫色为推荐小区。</p>
-<div class="table"><table><thead><tr>{table_head}</tr></thead><tbody>{table_rows}</tbody></table></div>
-</main>
-<script id="case-data" type="application/json">{data}</script>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
- integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script>
-if (window.L) {{
-    const data = JSON.parse(document.getElementById("case-data").textContent);
-    document.getElementById("map").textContent = "";
-    const map = L.map("map", {{ preferCanvas:true }});
-    const osm = L.tileLayer("https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png", {{
-        attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-        maxZoom:19
-    }});
-    const webPage = location.protocol === "http:" || location.protocol === "https:";
-    if (webPage) osm.addTo(map);
-    const grid = L.layerGroup().addTo(map);
-    const markers = L.layerGroup().addTo(map);
-    const popup = (text) => {{
-        const Element = document.createElement("span");
-        Element.style.whiteSpace = "pre-line";
-        Element.textContent = text;
-        return Element;
-    }};
-    const labelNumber = (value) => value == null ? "—" : Number(value).toLocaleString("zh-CN", {{ maximumFractionDigits:1 }});
-    for (const cell of data.cells) {{
-        const color = cell.saving == null ? "#59665d" : (cell.saving >= 0 ? "#1a7654" : "#a54b25");
-        L.polygon(cell.boundary, {{
-            weight:1, color, dashArray:cell.feasible ? null : "3 3",
-            fillOpacity:Math.min(.62, .15 + Math.abs(cell.saving || 0) / 5500)
-        }}).bindPopup(popup([
-            cell.id, "中位租金 " + labelNumber(cell.rent) + " 元",
-            "较中点省 " + labelNumber(cell.saving) + " 元",
-            "合计通勤 " + labelNumber(cell.total) + " 分钟",
-            cell.feasible ? "满足约束" : "未满足约束"
-        ].join("\\n"))).addTo(grid);
-    }}
-    const points = [];
-    const marker = (point, color, description) => {{
-        points.push(point);
-        L.circleMarker(point, {{ radius:8, color:"white", weight:2, fillColor:color, fillOpacity:1 }})
-            .bindPopup(popup(description)).addTo(markers);
-    }};
-    for (const [lat, lng, name] of data.workplaces) marker([lat, lng], "#225cb3", "工作地 · " + name);
-    const [lat, lng, baseline] = data.midpoint;
-    marker([lat, lng], "#27312f", "几何中点 · 基准月租 " + baseline + " 元");
-    const recommendations = new Map();
-    for (const item of data.recommendations) {{
-        const key = item.point.join(",");
-        const description = item.label + " · 月租 " + item.row[2] + " 元 · 月省 " + item.row[3] +
-            " 元 · 单程 A / B " + item.row[4] + " 分钟";
-        if (recommendations.has(key)) recommendations.get(key).descriptions.push(description);
-        else recommendations.set(key, {{...item, descriptions:[description]}});
-    }}
-    for (const item of recommendations.values()) {{
-        marker(item.point, "#792dc6", item.name + "\\n" + item.descriptions.join("\\n"));
-    }}
-    L.control.layers(webPage ? {{"OSM 底图":osm}} : {{}}, {{"H3 租金与通勤":grid,"工作地与推荐小区":markers}}).addTo(map);
-    map.fitBounds(L.latLngBounds(points).pad(.23), {{ maxZoom:13 }});
-}}
-</script></body></html>
-"""
-
-
-def export_reports(data_dir: Path, output_dir: Path) -> None:
-    """Regenerate the historical local demo using WP2, isolated from production."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    networks = {city: MetroNetwork.load(data_dir / f"metro_{city}.json") for city in ("shanghai", "nanjing")}
-    store = RentStore(data_dir / "rent_map.db")
-    with TestClient(create_app(data_dir, debug_allow_candidates=True)) as client:
-        for slug, city, title, first, second, budget in CASES:
-            network = networks[city]
-            workplaces = [_workplace(network, name) for name in (first, second)]
-            with store.snapshot(city, "2br") as snapshot:
-                if snapshot is None:
-                    raise ValueError(f"No local demo rent data for {city}; initialize the benchmark first.")
-                homes, grids = snapshot.communities(), snapshot.grids()
-                month, tier = snapshot.month, snapshot.data_tier
-            response = client.post("/api/v1/optimize", json={
-                "city": city, "layout": "2br", "mode_type": "couple", "commute_mode": "metro",
-                "workplaces": [{
-                    "workplace_id": key, "name": work["name"], "lat": work["latitude"], "lng": work["longitude"],
-                    "coord_type": "wgs84", "max_commute_minutes": work["max_commute_minutes"],
-                    "time_value_yuan_per_hour": work["time_value_yuan_per_hour"],
-                } for key, work in zip(("A", "B"), workplaces, strict=True)],
-                "max_monthly_rent": budget, "max_total_commute_minutes": 90,
-                "candidates": [{
-                    "id": row["community_id"], "name": row["name"], "district": row["district"],
-                    "lat": row["lat"], "lng": row["lng"], "coord_type": "wgs84", "rent_median": row["rent_median"],
-                } for row in homes],
+        for commute in scheme["commute_by_workplace"]:
+            key = scheme["community"]["id"], commute["workplace_id"], commute["route_id"]
+            if key in cache:
+                continue
+            response = client.post("/api/v1/routes/metro", json={
+                "city": request["city"], "release_id": result["metadata"]["release_id"], "community_id": key[0],
+                "workplace": work[key[1]], "route_id": key[2], "max_home_walk_minutes": request["max_home_walk_minutes"],
             })
-            response.raise_for_status()
-            evaluated = response.json()
-            midpoint = Point(
-                lat=sum(work["latitude"] for work in workplaces) / 2,
-                lng=sum(work["longitude"] for work in workplaces) / 2,
-            )
-            distances = distances_km(midpoint, [Point(lat=row["lat"], lng=row["lng"]) for row in homes])
-            baseline = None
-            for radius in (1, 3):
-                near = [row["rent_median"] for row, distance in zip(homes, distances, strict=True) if distance <= radius]
-                if len(near) >= 3:
-                    baseline = float(np.median(near))
-                    break
-            feasible = set(evaluated["feasible_h3_cells"])
-            result = {
-                "baseline_monthly_rent": baseline, "snapshot_month": month, "data_tier": tier,
-                "midpoint": {"latitude": midpoint.lat, "longitude": midpoint.lng},
-                "coarse_heatmap": [{
-                    **row, "monthly_rent_savings": None if baseline is None else baseline - row["rent_median"],
-                    "total_commute_minutes": None, "feasible": row["h3_cell"] in feasible,
-                } for row in grids],
-            }
-            for key, _ in CATEGORIES:
-                scheme = evaluated["schemes"][key]
-                result[key] = None if scheme is None else {
-                    "community": {
-                        "name": scheme["community"]["name"], "monthly_rent": scheme["community"]["rent_median"],
-                        "latitude": scheme["community"]["point"]["lat"], "longitude": scheme["community"]["point"]["lng"],
-                    },
-                    "commutes": [
-                        {"commute_minutes": commute["one_way_minutes"]} for commute in scheme["commute_by_workplace"]
-                    ],
-                    "total_commute_minutes": scheme["total_commute_minutes"],
-                }
-            rows = _comparison_rows(result)
-            markdown = _markdown(title, budget, result, rows)
-            (output_dir / f"{slug}.md").write_text(markdown, encoding="utf-8")
-            (output_dir / f"{slug}.html").write_text(
-                _html(title, budget, result, workplaces, rows), encoding="utf-8",
-            )
-            print(markdown, flush=True)
+            if response.is_success:
+                routed = response.json()
+                if routed["release_id"] != result["metadata"]["release_id"] or routed["route_id"] != key[2]:
+                    raise ValueError("Route response did not match the pinned case")
+                cache[key] = [
+                    (SEGMENTS[segment["kind"]], names.get(segment["from_station_id"], "—"),
+                     names.get(segment["to_station_id"], "—"), segment["line_id"] or "—",
+                     segment["direction_id"] or "—", _value(segment["minutes"]),
+                     _value(segment["walk_minutes"]) if segment["kind"] == "transfer" else "—",
+                     _value(segment["wait_minutes"]) if segment["kind"] == "transfer" else "—")
+                    for segment in routed["segments"]
+                ]
+            else:
+                cache[key] = [("分段暂不可用", "—", "—", "—", "—", "—", "—", "—")]
+    return cache
+
+
+def _case_tables(result, segments):
+    tables = []
+    base = result["baseline"]
+    theory, current = base["theoretical_rent"], base["current_home"]
+    tables.append(_table("租金基准", ("口径", "月租（元）", "样本说明"), [
+        ("理论租金", _value(theory["rent_median"] if theory else None),
+         f"{theory['radius_km']} km，{theory['qualified_communities']} 个小区" if theory else "无合格样本"),
+        ("当前住址", _value(current["monthly_rent"] if current else None), "当前通勤与票价按已填写数据或可用估计展示"),
+    ]))
+    if current:
+        tables.append(_table("当前通勤基准", ("工作地", "单程（分钟）", "时间来源", "月票费（元）", "票费来源"), [
+            (row["workplace_id"], _value(row["one_way_minutes"]), _value(row["time_source"]),
+             _value(row["monthly_fare"]), _value(row["fare_source"])) for row in current["commutes"]
+        ]))
+    schemes = []
+    for code, label in CATEGORIES:
+        scheme = result["schemes"][code]
+        if scheme is None:
+            schemes.append((label, "无此方案", "—", "—", "—", "—"))
+            continue
+        home, cmp = scheme["community"], scheme["comparison"]
+        schemes.append((label, home["name"], _value(home["rent_median"]),
+                        f"{_value(home['rent_p25'])}–{_value(home['rent_p75'])}",
+                        _value(scheme["total_commute_minutes"]), _value(scheme["generalized_monthly_cost"])))
+        tables.append(_table(label + " · 基准差额与回本", ("指标", "值"), [
+            ("理论基准租金差（元/月）", _value(cmp["theoretical_rent_difference"])),
+            ("当前住址租金差（元/月）", _value(cmp["actual_rent_difference"])),
+            ("搬家后每月现金净节省（元）", _value(cmp["monthly_cash_net_saving"])),
+            ("不可退成本（元）", _value(cmp["one_time_nonrefundable_cost"])),
+            ("可退押金（元）", _value(cmp["refundable_deposit"])),
+            ("回本月数", _value(cmp["payback_months"])),
+            ("居住期现金净收益（元）", _value(cmp["horizon_net_cash_gain"])),
+            ("回本状态", PAYBACK.get(cmp["payback_status"], "未计算")),
+        ]))
+        tables.append(_table(label + " · 通勤与票价",
+                              ("工作地", "单程（分钟）", "单程票价（元）", "月票费（元）", "票价状态", "相比当前分钟变化"), [
+            (row["workplace_id"], _value(row["one_way_minutes"]), _value(row["one_way_fare"]),
+             _value(row["monthly_fare"]), row["fare_status"],
+             _value(cmp["commute_changes_by_workplace"].get(row["workplace_id"])))
+            for row in scheme["commute_by_workplace"]
+        ]))
+        for row in scheme["commute_by_workplace"]:
+            tables.append(_table(label + f" · 工作地 {row['workplace_id']} 路线分段",
+                                  ("分段", "起站", "讫站", "线路", "方向", "分钟", "换乘步行", "换乘候车"),
+                                  segments[(home["id"], row["workplace_id"], row["route_id"])]))
+    tables.insert(0, _table("推荐方案", ("方案", "小区", "月租中位数（元）", "月租 P25–P75（元）",
+                                          "总通勤（分钟）", "广义月成本（元）"), schemes))
+    curves = []
+    for key, label in (("time_rent_curve", "单人时间换租金曲线"), ("hypothetical_time_rent_curve", "放宽上限后的假设阶梯")):
+        curve = result[key]
+        if curve:
+            curves.append((label, [(row["threshold_minutes"], row["min_rent"]) for row in curve["steps"]]))
+    for label, steps in curves:
+        tables.append(_table(label, ("单程阈值（分钟）", "最低月租（元）"), [
+            (_value(threshold), "无可行方案" if rent is None else _value(rent)) for threshold, rent in steps
+        ]))
+    if result["diagnostics"] is not None or result["status"] == "NO_FEASIBLE":
+        diagnostics = (result["diagnostics"] or {}).get("alternatives", [])
+        tables.append(_table("无解诊断", ("调整项", "原值", "诊断值", "新增可行数", "已验证"), [
+            (FIELDS[change["field"]] + (f" {change['workplace_id']}" if change["workplace_id"] else ""),
+             _value(change["old_value"]), _value(change["new_value"]), _value(row["newly_feasible_count"]),
+             "是" if row["verified"] else "否") for row in diagnostics for change in row["changes"]
+        ] or [("没有可单独解锁的已验证调整", "—", "—", "0", "—")]))
+    return tables, curves
+
+
+def _md(value):
+    return html.escape(str(value), quote=False).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+
+
+def render_report(title, notice, overview, tables, curves):
+    markdown = ([f"> **{BANNER}**", ""] if notice else []) + [f"# {_md(title)}", "", *map(_md, overview), ""]
+    panels = []
+    for index, (label, headers, rows) in enumerate(tables):
+        markdown.extend(["## " + _md(label), "", "| " + " | ".join(map(_md, headers)) + " |",
+                         "| " + " | ".join(["---"] * len(headers)) + " |"])
+        markdown.extend("| " + " | ".join(map(_md, row)) + " |" for row in rows)
+        markdown.append("")
+        columns = "".join(f"<th>{html.escape(col)}</th>" for col in headers)
+        items = "".join("<tr>" + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in row) + "</tr>" for row in rows)
+        panels.append(f"<details{' open' if index == 0 else ''}><summary>{html.escape(label)}</summary>"
+                      f"<table><thead><tr>{columns}</tr></thead><tbody>{items}</tbody></table></details>")
+    for label, steps in curves:
+        if steps:
+            encoded = html.escape(json.dumps(steps, allow_nan=False), quote=True)
+            panels.append(f'<section class="curve" data-steps="{encoded}"><label>{html.escape(label)}'
+                          f'<input type="range" min="0" max="{len(steps)-1}" value="0"></label><output></output></section>')
+    banner = f'<p role="alert" class="notice">{BANNER}</p>' if notice else ""
+    safe_title = html.escape(title)
+    intro = "".join("<p>" + html.escape(line) + "</p>" for line in overview)
+    page = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>{safe_title}</title><style>
+body{{margin:auto;padding:1.5rem;max-width:72rem;font:16px/1.5 system-ui;color:#17282d;background:#f3f6f7}}
+details,.curve{{margin:1rem 0;padding:1rem;background:white;border:1px solid #bacbd0;border-radius:6px;overflow:auto}}
+summary{{font-weight:650;cursor:pointer}}table{{border-collapse:collapse;width:100%;margin-top:.8rem}}
+td,th{{border-bottom:1px solid #dce5e8;padding:.5rem;text-align:left}}.notice{{background:#f7cf76;padding:1rem;font-weight:700}}
+input{{width:min(100%,30rem);display:block}}output{{display:block}}
+</style></head><body><main>{banner}<h1>{safe_title}</h1>{intro}{''.join(panels)}</main>
+<script>
+for (const block of document.querySelectorAll(".curve")) {{
+  const data = JSON.parse(block.dataset.steps);
+  const slider = block.querySelector("input");
+  const update = () => {{
+    const [minutes, rent] = data[Number(slider.value)];
+    block.querySelector("output").textContent = minutes.toFixed(1) + " 分钟 · " + (rent === null ? "无可行方案" : rent.toLocaleString("zh-CN") + " 元/月");
+  }};
+  slider.addEventListener("input", update);
+  update();
+}}
+</script></body></html>"""
+    return "\n".join(markdown), page
+
+
+def export_reports(audit, registry, cases, output_dir, *, aliases=None):
+    app = create_app(data_dir=audit.directory, registry=registry, release_source=audit, clock=audit.today)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    with TestClient(app) as client:
+        for case in cases:
+            city = registry[case["request"]["city"]]
+            network = audit.snapshot.metro_network(city.city_id)
+            request, public_places = build_request(case, network, (aliases or {}).get(city.city_id))
+            response = client.post("/api/v1/optimize", json=request)
+            if response.status_code not in (200, 503):
+                raise ValueError("Case optimization request failed validation")
+            result = response.json()
+            metadata = audit.metadata(city, request["layout"], rental_type=request["rental_type"], price_type=request["price_type"])
+            if result["metadata"] is not None and result["metadata"]["release_id"] != metadata["release_id"]:
+                raise ValueError("Optimization response did not match the pinned case")
+            notice = (audit.fixture or not audit.release_guard_passed or not audit.publication_verified
+                      or not metadata["unit_accepted"]
+                      or not metadata["publicly_open"] or metadata["freshness"] == "stale")
+            title = city.display_name + (" · 双人通勤" if request["mode_type"] == "couple" else " · 单人通勤")
+            if public_places:
+                title += " · " + " × ".join(public_places)
+            overview = [
+                f"发布版本 {metadata['release_id']} · 租金版本 {_value(metadata['rent_version'])} · 地铁版本 {_value(metadata['metro_version'])} · 票价版本 {_value(metadata['fare_version'])}",
+                f"观测日期 {_value(metadata['observed_from'])} 至 {_value(metadata['observed_to'])}",
+                f"月租预算 {_value(request['max_monthly_rent'])} 元 · {STATUS.get(result['status'], result['status'])}",
+            ]
+            tables, curves = _case_tables(result, _route_segments(client, request, result, network))
+            markdown, page = render_report(title, notice, overview, tables, curves)
+            for extension, content in (("md", markdown), ("html", page)):
+                target = output_dir / f"{case['id']}.{extension}"
+                target.write_text(content, encoding="utf-8")
+                written.append(target)
+    return written
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "docs" / "reports")
+    parser.add_argument("--releases-dir", type=Path, default=ROOT / "releases")
+    parser.add_argument("--release-id")
+    parser.add_argument("--config-dir", type=Path, default=DEFAULT_CONFIG_DIR)
+    parser.add_argument("--sources", type=Path, default=DEFAULT_SOURCE_REGISTRY)
+    parser.add_argument("--cases", type=Path, required=True)
+    parser.add_argument("--aliases", type=Path, help="JSON map by city from station aliases to station IDs")
+    parser.add_argument("--output-dir", type=Path, default=ROOT / "wp4a-output" / "cases")
+    parser.add_argument("--fixture", action="store_true")
     args = parser.parse_args()
-    export_reports(args.data_dir, args.output_dir)
+    try:
+        cases = load_cases(args.cases)
+        protect_outputs(args.releases_dir, *(args.output_dir / f"{case['id']}.{ext}" for case in cases for ext in ("md", "html")),
+                        inputs=tuple(path for path in (args.cases, args.sources, args.aliases) if path))
+        registry = CityConfigRegistry.load(args.config_dir)
+        audit = open_release(args.releases_dir, args.release_id, registry, SourceRegistry.load(args.sources), fixture=args.fixture)
+        written = export_reports(audit, registry, cases, args.output_dir, aliases=read_json(args.aliases) if args.aliases else None)
+        print(json.dumps({"release_id": audit.snapshot.release_id, "files_written": len(written)}, ensure_ascii=False))
+    except (KeyError, OSError, ValueError, TypeError, LookupError, RuntimeError):
+        parser.error("Case export failed. Check the pinned release, output paths and redacted case input schema.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -99,8 +99,9 @@ Clock = Callable[[CityConfig], date]
 
 
 class LocalReleaseSource:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, releases_dir: Path | None = None):
         self.root = root
+        self.releases_dir = releases_dir if releases_dir is not None else root / "releases"
         self.lock = Lock()
         self.current: tuple[tuple[str, str], _LocalSnapshot] | None = None
 
@@ -115,7 +116,7 @@ class LocalReleaseSource:
                 if release_id is not None and not release_id_valid(release_id):
                     raise ReleaseNotFound
                 if release_id is not None and (active is None or release_id != active["release_id"]):
-                    directory = safe_artifact(self.root / "releases", release_id)
+                    directory = safe_artifact(self.releases_dir, release_id)
                     try:
                         raw = safe_artifact(directory, "release_manifest.json").read_bytes()
                     except FileNotFoundError as error:
@@ -128,7 +129,7 @@ class LocalReleaseSource:
                     raise ValueError("Invalid active release identifier")
                 identity = release_id, digest
                 if self.current is None or self.current[0] != identity:
-                    directory = safe_artifact(self.root / "releases", release_id)
+                    directory = safe_artifact(self.releases_dir, release_id)
                     raw = safe_artifact(directory, "release_manifest.json").read_bytes()
                     if hashlib.sha256(raw).hexdigest() != digest:
                         raise ValueError("Active release manifest checksum mismatch")
@@ -147,7 +148,9 @@ class LocalReleaseSource:
             expected = {"release_id": release_id, "manifest_sha256": hashlib.sha256(raw).hexdigest()}
             if json.loads(file.read_bytes()) != expected:
                 raise ValueError("Invalid publication receipt")
-        return _LocalSnapshot(directory, release_id, manifest)
+        snapshot = _LocalSnapshot(directory, release_id, manifest)
+        snapshot.manifest_sha256 = hashlib.sha256(raw).hexdigest()
+        return snapshot
 
 
 class _LocalSnapshot:

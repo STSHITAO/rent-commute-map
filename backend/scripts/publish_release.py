@@ -1,6 +1,7 @@
 """Assess, publish or roll back a local immutable quarterly release."""
 
 import argparse
+import csv
 import json
 import sqlite3
 from datetime import datetime, timezone
@@ -21,6 +22,14 @@ from backend.app.engine.metro_provider import MetroNetwork
 
 def _json(input_path, default):
     return json.loads(input_path.read_text(encoding="utf-8-sig")) if input_path else default
+
+
+def load_holdouts(path):
+    if path and path.suffix.lower() == ".csv":
+        with path.open(encoding="utf-8-sig", newline="") as source:
+            return tuple(HoldoutSample.model_validate({**row, "monthly_rent": float(row["monthly_rent"])})
+                         for row in csv.DictReader(source))
+    return tuple(HoldoutSample.model_validate(row) for row in _json(path, []))
 
 
 def _report(path, payload):
@@ -67,7 +76,7 @@ def main():
             _report(None, publisher.rollback(args.release_id, now=now))
             return 0
         plans = tuple(UnitPlan.model_validate(row) for row in _json(args.plans, []))
-        holdouts = tuple(HoldoutSample.model_validate(row) for row in _json(args.holdouts, []))
+        holdouts = load_holdouts(args.holdouts)
         matches = ListingMatches(MatchEvidence.model_validate(row) for row in _json(args.matches, []))
         traffic = _json(args.traffic, {})
         traffic_dir = args.traffic.resolve().parent if args.traffic else None
