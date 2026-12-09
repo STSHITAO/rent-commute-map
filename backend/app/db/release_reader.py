@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import re
 import sqlite3
 from collections.abc import Callable
 from contextlib import closing
@@ -21,6 +20,8 @@ from ..engine.metro_provider import MetroNetwork, ResidentialAccessIndex
 from ..engine.optimizer import CandidateCommunity
 from ..schemas.optimize import Coverage, Freshness, PriceType, RentalType
 from ..services.geo import Point
+from .release_files import checksum, release_id_valid, safe_artifact
+from .release_schema import open_readonly, verify_aggregate_schema
 
 
 class ReleaseUnavailable(RuntimeError):
@@ -48,6 +49,7 @@ class RentUnit:
     coordinate_match_rate: float | None = None
     holdout_count: int | None = None
     rent_mdape: float | None = None
+    coverage_metro_version: str | None = None
 
     def freshness(self, today: date) -> Freshness:
         age = (today - self.observed_to).days
@@ -93,16 +95,7 @@ def local_today(city: CityConfig) -> date:
 Clock = Callable[[CityConfig], date]
 
 
-def _sha256(path: Path) -> str:
-    with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
 
-
-def _under(directory: Path, relative: str) -> Path:
-    path = (directory / relative).resolve()
-    if Path(relative).is_absolute() or not path.is_relative_to(directory.resolve()):
-        raise ValueError("Release artifact path escapes release directory")
-    return path
 
 
 class LocalReleaseSource:
@@ -119,30 +112,42 @@ class LocalReleaseSource:
                     active = json.loads(pointer.read_bytes())
                 except FileNotFoundError:
                     active = None
-                if release_id is not None and not re.fullmatch(r"[a-zA-Z0-9_-]+", release_id):
+                if release_id is not None and not release_id_valid(release_id):
                     raise ReleaseNotFound
                 if release_id is not None and (active is None or release_id != active["release_id"]):
-                    directory = _under(self.root / "releases", release_id)
+                    directory = safe_artifact(self.root / "releases", release_id)
                     try:
-                        raw = _under(directory, "release_manifest.json").read_bytes()
+                        raw = safe_artifact(directory, "release_manifest.json").read_bytes()
                     except FileNotFoundError as error:
                         raise ReleaseNotFound from error
-                    return _LocalSnapshot(directory, release_id, json.loads(raw))
+                    return self._load_pinned(release_id, directory, raw)
                 if active is None:
                     return None
                 release_id, digest = active["release_id"], active["manifest_sha256"]
-                if not re.fullmatch(r"[a-zA-Z0-9_-]+", release_id):
+                if not release_id_valid(release_id):
                     raise ValueError("Invalid active release identifier")
                 identity = release_id, digest
                 if self.current is None or self.current[0] != identity:
-                    directory = _under(self.root / "releases", release_id)
-                    raw = _under(directory, "release_manifest.json").read_bytes()
+                    directory = safe_artifact(self.root / "releases", release_id)
+                    raw = safe_artifact(directory, "release_manifest.json").read_bytes()
                     if hashlib.sha256(raw).hexdigest() != digest:
                         raise ValueError("Active release manifest checksum mismatch")
-                    self.current = identity, _LocalSnapshot(directory, release_id, json.loads(raw))
+                    self.current = identity, self._load_pinned(release_id, directory, raw)
                 return self.current[1]
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
             raise ReleaseUnavailable("Unable to open the active release") from error
+
+
+    def _load_pinned(self, release_id, directory, raw):
+        manifest = json.loads(raw)
+        # On the publisher host, check the receipt independently of the active pointer.
+        receipts = self.root / ".release-receipts"
+        if "assembled_at" in manifest and receipts.is_dir():
+            file = safe_artifact(receipts, release_id + ".json")
+            expected = {"release_id": release_id, "manifest_sha256": hashlib.sha256(raw).hexdigest()}
+            if json.loads(file.read_bytes()) != expected:
+                raise ValueError("Invalid publication receipt")
+        return _LocalSnapshot(directory, release_id, manifest)
 
 
 class _LocalSnapshot:
@@ -180,23 +185,17 @@ class _LocalSnapshot:
             if record.get("access_path"):
                 self.access_by_city[city] = self._load_access(city, record, network)
         with closing(self._connect()) as db:
-            tables = {row[0] for row in db.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-            )}
-            if tables != {"communities", "community_rent_snapshots", "coarse_grid_snapshots", "coarse_station_snapshots"}:
-                raise ValueError("Rent release must contain only the aggregation tables")
+            verify_aggregate_schema(db)
 
     def _verified_file(self, name: str) -> Path:
-        path = _under(self.directory, name)
+        path = safe_artifact(self.directory, name)
         evidence = self.artifacts[name]
-        if path.stat().st_size != evidence["size_bytes"] or _sha256(path) != evidence["sha256"]:
+        if path.stat().st_size != evidence["size_bytes"] or checksum(path) != evidence["sha256"]:
             raise ValueError("Invalid release artifact checksum or size")
         return path
 
     def _connect(self) -> sqlite3.Connection:
-        db = sqlite3.connect(self.db_path.as_uri() + "?mode=ro&immutable=1", uri=True)
-        db.row_factory = sqlite3.Row
-        return db
+        return open_readonly(self.db_path)
 
     def metro_network(self, city: str) -> MetroNetwork | None:
         return self.networks.get(city)
@@ -333,6 +332,7 @@ def _read_unit(row: dict) -> RentUnit:
         independent_sample_count=quality.get("independent_sample_count"),
         coordinate_match_rate=quality.get("coordinate_match_rate"),
         holdout_count=quality.get("holdout_count"), rent_mdape=quality.get("rent_mdape"),
+        coverage_metro_version=row.get("coverage_metro_version"),
     )
 
 

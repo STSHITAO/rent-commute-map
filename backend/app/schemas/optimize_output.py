@@ -26,6 +26,7 @@ def release_metadata(
         observed_from=unit.observed_from if unit else None, observed_to=unit.observed_to if unit else None,
         published_at=unit.published_at if unit else None, freshness=freshness,
         coverage=unit.coverage if unit else Coverage(), optimality_scope="released_verified_routes",
+        coverage_metro_version=unit.coverage_metro_version if unit else None,
     )
 
 

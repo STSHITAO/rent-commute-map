@@ -19,9 +19,16 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from backend.app.config.city_config import DEFAULT_CONFIG_DIR, CityConfigRegistry
+from backend.app.config.source_registry import DEFAULT_SOURCE_REGISTRY, SourceRegistry
+from backend.app.db.rent_contract import local_day, parse_instant, timestamp
 from backend.scripts.etl_rent_data import MONTH_PATTERN, ROOM_ALIASES, _key, read_records
 
-CITY_HOSTS = {"shanghai": "sh.lianjia.com", "nanjing": "nj.lianjia.com"}
+OBSERVATION_FIELDS = (
+    "city", "community_id", "community_name", "district", "subdistrict", "lat", "lng", "coord_type",
+    "source_id", "source_listing_id", "observed_at", "layout", "rental_type", "price_type", "monthly_rent",
+    "area_sqm", "listing_status", "data_tier",
+)
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 
 
@@ -52,7 +59,7 @@ def load_catalog(path: Path) -> dict:
     for raw in read_records([path]):
         row = _flat(raw)
         if (
-            row.get("city") not in CITY_HOSTS or not row.get("community_name")
+            not isinstance(row.get("city"), str) or not row.get("community_name")
             or row.get("lat") in (None, "") or row.get("lng") in (None, "")
             or row.get("coord_type") not in ("wgs84", "gcj02", "bd09")
         ):
@@ -62,9 +69,9 @@ def load_catalog(path: Path) -> dict:
         location.update(
             lat=float(row["lat"]), lng=float(row["lng"]), coord_type=row["coord_type"],
         )
-        if key in catalog and catalog[key] != location:
-            raise ValueError(f"Ambiguous coordinate catalog entry for {key}")
-        catalog[key] = location
+        if row.get("community_id"):
+            location["community_id"] = row["community_id"]
+        catalog[key] = location if key not in catalog or catalog[key] == location else None
     return catalog
 
 
@@ -81,6 +88,9 @@ class Listing:
     community_name: str
     room_type: str
     monthly_rent: int
+    source_listing_id: str | None
+    rental_type: str | None
+    area_sqm: float | None
 
 
 class _ListingParser(HTMLParser):
@@ -162,7 +172,14 @@ def parse_lianjia_html(html: str) -> tuple[list[Listing], bool]:
             continue
         if house_code:
             seen.add(house_code)
-        listings.append(Listing(*links[:3], f"{rooms[1]}br", int(price[1].replace(",", ""))))
+        description = "".join(card["layout"])
+        area = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:㎡|平方米|m²)", description)
+        kinds = [kind for marker, kind in (("整租", "entire"), ("合租", "shared"), ("服务式公寓", "serviced_apartment"))
+                 if marker in description]
+        listings.append(Listing(
+            *links[:3], f"{rooms[1]}br", int(price[1].replace(",", "")), house_code,
+            kinds[0] if len(kinds) == 1 else None, float(area[1]) if area else None,
+        ))
     if not parser.cards and not parser.known_empty:
         raise CollectionPaused("Unrecognized rental page. Review the response before resuming.")
     return listings, parser.known_empty and not parser.cards
@@ -271,17 +288,21 @@ def _checkpoint(path: Path, state: dict) -> None:
 
 
 class LianjiaCollector(BaseRentCollector):
-    def __init__(self, city, district, month, catalog, client, *, delay=(3, 6)):
+    def __init__(self, city, district, month, catalog, client, *, delay=(3, 6), configs=None, clock=None):
         super().__init__(city, district, month, delay=delay)
-        if city not in CITY_HOSTS or not re.fullmatch(r"[a-z0-9]+", district):
-            raise ValueError("Invalid city or district URL slug")
+        configs = configs if configs is not None else CityConfigRegistry.load()
+        config = configs.get(city)
+        if config is None or not config.rent_collection.listing_host or not re.fullmatch(r"[a-z0-9]+", district):
+            raise ValueError("Invalid city, unconfigured listing host, or invalid district URL slug")
         self.catalog = catalog
         self.client = client
+        self.host = config.rent_collection.listing_host
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.unmatched = 0
 
     def collect_page(self, page: int) -> tuple[list[dict], bool]:
-        city, district, month = (self.scope[key] for key in ("city", "district", "snapshot_month"))
-        response = self.client.get(f"https://{CITY_HOSTS[city]}/zufang/{district}/pg{page}/")
+        city, district = self.scope["city"], self.scope["district"]
+        response = self.client.get(f"https://{self.host}/zufang/{district}/pg{page}/")
         if response.status_code in (403, 429, 503):
             raise CollectionPaused(
                 f"Collection paused after HTTP {response.status_code}.",
@@ -293,18 +314,23 @@ class LianjiaCollector(BaseRentCollector):
             raise CollectionPaused(reason)
         if not response.is_success:
             raise CollectionPaused(f"Collection paused after HTTP {response.status_code}.")
+        observed_at = timestamp(self.clock())
         listings, end = parse_lianjia_html(response.text)
+        if any(not listing.source_listing_id for listing in listings):
+            raise CollectionPaused("A listing has no stable source ID. Review the adapter before resuming.")
         records = []
         for listing in listings:
             place = self.catalog.get(_catalog_key(city, listing.district, listing.community_name))
             if place is None:
                 self.unmatched += 1
-                continue
-            records.append(envelope({
-                "city": city, "community_name": listing.community_name, **place,
-                "room_type": listing.room_type, "monthly_rent": listing.monthly_rent,
-                "source": "lianjia", "snapshot_month": month,
-            }))
+            records.append({
+                "city": city, "community_name": listing.community_name, "district": listing.district,
+                "subdistrict": listing.subdistrict, **(place or {}),
+                "layout": listing.room_type, "monthly_rent": listing.monthly_rent,
+                "source_id": "lianjia", "source_listing_id": listing.source_listing_id,
+                "observed_at": observed_at, "rental_type": listing.rental_type, "price_type": "listing",
+                "area_sqm": listing.area_sqm, "listing_status": "active",
+            })
         return records, end
 
 
@@ -318,14 +344,21 @@ def import_csv(source: Path, output: Path, mapping: dict, defaults: dict, catalo
                 **{field: row.get(column) for field, column in mapping.items() if row.get(column)},
             }
             record.setdefault("source", "open_dataset")
-            if record.get("city") not in CITY_HOSTS or not record.get("community_name"):
+            if not record.get("city") or not (record.get("community_name") or record.get("community_id")):
                 raise ValueError("CSV mappings or defaults must supply city and community_name.")
-            key = _catalog_key(record["city"], record.get("district"), record["community_name"])
+            key = _catalog_key(record["city"], record.get("district"), record.get("community_name", ""))
             if record.get("lat") in ("", None) or record.get("lng") in ("", None):
-                record.update(catalog.get(key, {}))
-            room = str(record.get("room_type") or "").strip()
-            record["room_type"] = ROOM_ALIASES.get(room, room.lower())
-            sink.write(json.dumps(envelope(record), ensure_ascii=False) + "\n")
+                record.update(catalog.get(key) or {})
+            room = str(record.get("layout") or record.get("room_type") or "").strip()
+            layout = ROOM_ALIASES.get(room, room.lower())
+            if any(key in record for key in ("source_id", "source_listing_id", "observed_at")):
+                if not record.get("source_id") or not record.get("source_listing_id"):
+                    raise ValueError("WP1 CSV requires stable source and listing IDs")
+                record.update(layout=layout, observed_at=timestamp(parse_instant(record.get("observed_at"))))
+                sanitized = {key: record[key] for key in OBSERVATION_FIELDS if key in record}
+            else:
+                sanitized = envelope({**record, "room_type": layout})
+            sink.write(json.dumps(sanitized, ensure_ascii=False) + "\n")
             count += 1
     return count
 
@@ -340,7 +373,9 @@ def main() -> int:
     importer.add_argument("--catalog", type=Path, help="Optional local CSV or JSONL coordinate catalog")
     importer.add_argument("--output", type=Path, required=True)
     collector = commands.add_parser("lianjia", help="Host-only low-frequency collection with a local coordinate catalog")
-    collector.add_argument("--city", choices=CITY_HOSTS, required=True)
+    collector.add_argument("--city", required=True)
+    collector.add_argument("--config-dir", type=Path, default=DEFAULT_CONFIG_DIR)
+    collector.add_argument("--sources", type=Path, default=DEFAULT_SOURCE_REGISTRY)
     collector.add_argument("--district", required=True, help="District URL slug")
     collector.add_argument("--snapshot-month", required=True)
     collector.add_argument("--catalog", type=Path, required=True)
@@ -356,8 +391,14 @@ def main() -> int:
         return 0
     if args.max_pages < 1 or not re.fullmatch(MONTH_PATTERN, args.snapshot_month):
         parser.error("Expected a positive page limit and YYYY-MM snapshot month")
+    try:
+        configs = CityConfigRegistry.load(args.config_dir)
+        config = configs[args.city]
+        SourceRegistry.load(args.sources).require("lianjia", "local_observation", local_day(datetime.now(timezone.utc), config))
+    except (OSError, ValueError, KeyError):
+        parser.error("Live collection requires a configured city and approved local-use source")
     with httpx.Client(follow_redirects=False, timeout=15, headers={"User-Agent": "LocalRentStats/1.0"}) as client:
-        adapter = LianjiaCollector(args.city, args.district, args.snapshot_month, catalog, client)
+        adapter = LianjiaCollector(args.city, args.district, args.snapshot_month, catalog, client, configs=configs)
         state = adapter.run(args.output, args.max_pages, resume=args.resume)
     print(json.dumps({**state, "unmatched_catalog_rows": adapter.unmatched}, ensure_ascii=False))
     return 2 if state.get("paused") else 0

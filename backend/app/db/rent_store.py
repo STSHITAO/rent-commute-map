@@ -1,4 +1,4 @@
-"""SQLite repository for WGS-84 community and coarse rent statistics."""
+"""Legacy development statistics. Production snapshots use release_reader."""
 
 import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
@@ -7,8 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from ..config.city_config import CityId
+
 DEFAULT_DB = Path(__file__).resolve().parents[3] / "data" / "processed" / "rent_map.db"
-City = Literal["shanghai", "nanjing"]
+City = CityId
 RoomType = Literal["1br", "2br", "3br"]
 DataTier = Literal["scraped", "open_dataset", "benchmark_seed"]
 
@@ -23,7 +25,7 @@ RENT_COLUMNS = f"""
     data_tier TEXT NOT NULL CHECK (data_tier IN ('scraped','open_dataset','benchmark_seed')),
     updated_at TEXT NOT NULL
 """
-CITY_COLUMN = "city TEXT NOT NULL CHECK (city IN ('shanghai','nanjing'))"
+CITY_COLUMN = "city TEXT NOT NULL"
 POINT_COLUMNS = """
     lat REAL NOT NULL CHECK (lat BETWEEN -90 AND 90),
     lng REAL NOT NULL CHECK (lng BETWEEN -180 AND 180)
@@ -148,6 +150,8 @@ class RentSnapshot:
 class RentStore:
     def __init__(self, path: Path = DEFAULT_DB):
         self.path = Path(path)
+        if "releases" in (part.casefold() for part in self.path.resolve().parts):
+            raise ValueError("Legacy demo storage cannot open a production release")
 
     def _connect(self, *, read_only: bool = False) -> sqlite3.Connection:
         path = self.path.resolve().as_uri() + "?mode=ro" if read_only else self.path
@@ -159,6 +163,12 @@ class RentStore:
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as db, db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='collection_batches'").fetchone():
+                raise ValueError("Legacy demo storage cannot write the raw observation database")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='community_rent_snapshots'").fetchone():
+                columns = {row[1] for row in db.execute("PRAGMA table_info(community_rent_snapshots)")}
+                if columns != {"community_id", *RENT_FIELDS}:
+                    raise ValueError("Legacy demo storage cannot write a production aggregate database")
             db.executescript(SCHEMA)
 
     def replace_snapshots(self, scopes: Iterable[tuple[str, str, str]], data: SnapshotData) -> None:

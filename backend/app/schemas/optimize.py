@@ -156,6 +156,7 @@ class ResultMetadata(ContractModel):
     observed_from: date | None = None
     observed_to: date | None = None
     published_at: datetime | None = None
+    coverage_metro_version: str | None = None
     freshness: Freshness | None = None
     coverage: Coverage = Field(default_factory=Coverage)
     route_strategy: Literal["fastest_valid"] = "fastest_valid"

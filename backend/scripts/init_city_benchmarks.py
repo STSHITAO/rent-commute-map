@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from backend.app.db.rent_store import DEFAULT_DB, RentStore
+from backend.app.db.raw_store import DEFAULT_RAW_DB
+from backend.app.db.rent_store import RentStore
 from backend.app.engine.metro_provider import MetroNetwork
 from backend.app.services.geo import Point, distance_km, distances_km
 from backend.scripts.etl_rent_data import METRO_DIR, MONTH_PATTERN, ingest_records
@@ -38,8 +39,8 @@ ZONES = {
     ),
 }
 MARKETS = {
-    "shanghai": (3300, 6600, 9.0),
-    "nanjing": (1750, 3650, 7.0),
+    "shanghai": (3300, 6600, 9.0, "人民广场", 202612),
+    "nanjing": (1750, 3650, 7.0, "新街口", 202613),
 }
 ROOM_FACTOR = {"1br": 0.72, "2br": 1.0, "3br": 1.36}
 SAMPLES = (0.90, 0.96, 1.00, 1.02, 1.06, 1.12)
@@ -47,7 +48,8 @@ SAMPLES = (0.90, 0.96, 1.00, 1.02, 1.06, 1.12)
 
 def generate_benchmarks(network: MetroNetwork, month: str, *, communities_per_station: int = 3):
     city = network.city
-    rng = np.random.default_rng(202612 + int(city == "nanjing"))
+    floor, premium, range_km, core_name, seed = MARKETS[city]
+    rng = np.random.default_rng(seed)
     anchors = [
         (district, name, multiplier, network.points[network.names.index(name)])
         for district, name, multiplier in ZONES[city]
@@ -56,8 +58,7 @@ def generate_benchmarks(network: MetroNetwork, month: str, *, communities_per_st
     if not anchors:
         raise ValueError(f"No benchmark zone anchors matched {city} metro stations.")
     anchor_points = [anchor[3] for anchor in anchors]
-    core = anchor_points[0] if city == "nanjing" else network.points[network.names.index("人民广场")]
-    floor, premium, range_km = MARKETS[city]
+    core = network.points[network.names.index(core_name)] if core_name in network.names else anchor_points[0]
     for index, (name, station) in enumerate(zip(network.names, network.points, strict=True)):
         station_distances = distances_km(station, network.points)
         other = station_distances[station_distances > 0]
@@ -90,7 +91,7 @@ def generate_benchmarks(network: MetroNetwork, month: str, *, communities_per_st
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--month", required=True, help="Snapshot month in YYYY-MM format")
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+    parser.add_argument("--db", type=Path, default=DEFAULT_RAW_DB.with_name("benchmark_rent_map.db"))
     parser.add_argument("--metro-dir", type=Path, default=METRO_DIR)
     args = parser.parse_args()
     if not re.fullmatch(MONTH_PATTERN, args.month):

@@ -70,7 +70,7 @@ def _rent_status(unit, today):
         "rent_version": unit.rent_version, "observed_from": unit.observed_from, "observed_to": unit.observed_to,
         "published_at": unit.published_at, "age_days": (today - unit.observed_to).days, "freshness": freshness,
         "approved_source_ids": sorted(unit.approved_source_ids), "accepted": unit.accepted,
-        "coverage": unit.coverage,
+        "coverage": unit.coverage, "coverage_metro_version": unit.coverage_metro_version,
         "quality": {
             "independent_sample_count": unit.independent_sample_count, "coordinate_match_rate": unit.coordinate_match_rate,
             "holdout_count": unit.holdout_count, "rent_mdape": unit.rent_mdape,

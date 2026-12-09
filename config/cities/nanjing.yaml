@@ -4,6 +4,16 @@ timezone: Asia/Shanghai
 service_area: {kind: bbox, status: draft, west_lng: 118.27, south_lat: 31.17, east_lng: 119.36, north_lat: 32.62}
 validation_layouts: [1br, 2br]
 open_layouts: []
+rent_collection:
+  required_districts: []
+  listing_host: nj.lianjia.com
+  catalog_match_max_m: 200
+  min_city_independent_samples: 3000
+  min_qualified_communities: 200
+  min_station_coverage: 0.70
+  min_coordinate_match_rate: 0.90
+  min_holdout_count: 100
+  max_rent_mdape: 0.20
 metro_build:
   extract_ids: [jiangsu]
   network_ids: [nanjing_metro]

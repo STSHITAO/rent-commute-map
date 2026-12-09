@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import h3
@@ -149,6 +150,7 @@ def test_lianjia_html_and_captcha_resume_using_local_fixtures(tmp_path):
     with httpx.Client(transport=httpx.MockTransport(transport)) as client:
         collector = LianjiaCollector(
             "shanghai", "pudong", "2026-12", load_catalog(catalog_path), client, delay=(0, 0),
+            clock=lambda: datetime.fromisoformat("2026-12-03T04:00:00Z"),
         )
         state = collector.run(output, 5)
         assert state["next_page"] == 2 and "paused" in state
@@ -157,6 +159,11 @@ def test_lianjia_html_and_captcha_resume_using_local_fixtures(tmp_path):
         assert completed["completed"]
     assert requests == ["/zufang/pudong/pg1/", "/zufang/pudong/pg2/", "/zufang/pudong/pg2/"]
     result, = list(read_records([output]))
-    assert len(result) == 6
     assert result["monthly_rent"] == 6500
-    assert "fixture-01" not in output.read_text(encoding="utf-8")
+    assert result["source_listing_id"] == "fixture-01"
+    assert result["observed_at"] == "2026-12-03T04:00:00.000000Z"
+    assert (result["rental_type"], result["price_type"], result["area_sqm"], result["listing_status"]) == (
+        None, "listing", 60, "active",
+    )
+    assert "本地测试房源文本" not in output.read_text(encoding="utf-8")
+    assert "fixture.jpg" not in output.read_text(encoding="utf-8")

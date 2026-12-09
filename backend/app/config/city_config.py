@@ -192,6 +192,26 @@ def calculate_stepped_fare_fen(billed_distance_m: int, fare_policy: FarePolicy) 
     return fare_policy.tiers[-1][1] + steps * tail.add_fen
 
 
+class RentCollection(ConfigModel):
+    required_districts: list[Name] = Field(default_factory=list)
+    listing_host: Annotated[str, Field(pattern=r"^[a-z0-9]+(?:[.-][a-z0-9]+)*\.[a-z]{2,}$")] | None = None
+    catalog_match_max_m: Positive = 200
+    min_city_independent_samples: Annotated[int, Field(ge=3000)] = 3000
+    min_qualified_communities: Annotated[int, Field(ge=200)] = 200
+    min_station_coverage: Annotated[float, Field(ge=.70, le=1)] = .70
+    min_coordinate_match_rate: Annotated[float, Field(ge=.90, le=1)] = .90
+    min_holdout_count: Annotated[int, Field(ge=100)] = 100
+    max_rent_mdape: Annotated[float, Field(gt=0, le=.20)] = .20
+
+    @model_validator(mode="after")
+    def check_districts(self):
+        if any(not district.strip() or district != district.strip() for district in self.required_districts):
+            raise ValueError("Expected canonical district names")
+        if len(set(self.required_districts)) != len(self.required_districts):
+            raise ValueError("Duplicate required district")
+        return self
+
+
 class CityConfig(ConfigModel):
     city_id: CityId
     display_name: Name
@@ -203,6 +223,7 @@ class CityConfig(ConfigModel):
     access: AccessConfig
     baseline: BaselineConfig
     fare: FarePolicy
+    rent_collection: RentCollection = Field(default_factory=RentCollection)
 
     @field_validator("timezone")
     @classmethod

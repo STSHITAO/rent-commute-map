@@ -1,0 +1,29 @@
+schema_version: 1
+sources:
+  - source_id: partner_template
+    provider: 待登记
+    acquisition_url: null
+    license_or_authorization: 待登记获准用途和授权凭证
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: []
+    attribution: null
+    default_coord_type: wgs84
+  - source_id: lianjia
+    provider: 链家
+    acquisition_url: https://www.lianjia.com/
+    license_or_authorization: 待核验用途授权
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: []
+    attribution: null
+    default_coord_type: gcj02
+  - source_id: benchmark_seed
+    provider: 本地演示生成器
+    acquisition_url: null
+    license_or_authorization: 仅限开发测试
+    approval_status: rejected
+    verified_on: null
+    allowed_purposes: []
+    attribution: null
+    default_coord_type: wgs84

@@ -1,8 +1,9 @@
-"""Build complete rental cohorts from local CSV or JSONL observations."""
+"""Import WP1 observations locally or explicitly build legacy demo cohorts."""
 
 import argparse
 import csv
 import hashlib
+import io
 import json
 import sys
 import unicodedata
@@ -15,10 +16,13 @@ import h3
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from backend.app.config.city_config import CityConfigRegistry
+from backend.app.config.city_config import DEFAULT_CONFIG_DIR, CityConfigRegistry
+from backend.app.config.source_registry import DEFAULT_SOURCE_REGISTRY, SourceRegistry
 from backend.app.db.rent_store import (
     DEFAULT_DB, City, DataTier, RoomType, RentStore, SnapshotData,
 )
+from backend.app.db.raw_store import DEFAULT_RAW_DB, RawObservationStore
+from backend.app.db.rent_contract import CollectionBatch
 from backend.app.engine.metro_provider import MetroNetwork
 from backend.app.services.geo import CoordType, Coordinates, Point, distance_km, to_wgs84
 
@@ -189,7 +193,7 @@ def ingest_records(
     records: Iterable[Mapping], store: RentStore, metro_dir: Path = METRO_DIR,
     *, smooth: bool = True,
 ) -> dict[str, int]:
-    """Normalize observations and replace all represented city/month/tier cohorts."""
+    """Build legacy demo cohorts. This data never enters the release publisher."""
     grouped = defaultdict(list)
     rejected = 0
     for record in records:
@@ -264,14 +268,64 @@ def ingest_records(
     return {"sample_count": retained, "rejected": rejected, "snapshots": len(rent_rows)}
 
 
+def _rows_from_bytes(data, suffix):
+    text = data.decode("utf-8-sig")
+    if suffix == ".csv":
+        yield from csv.DictReader(io.StringIO(text, newline=""))
+    elif suffix == ".jsonl":
+        for line in text.splitlines():
+            if line.strip():
+                yield json.loads(line)
+    else:
+        raise ValueError("Expected CSV or JSONL")
+
+
+def _local_json(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("inputs", nargs="*", type=Path, help="Complete CSV/JSONL cohorts")
-    parser.add_argument("--input-dir", type=Path, default=RAW_DIR)
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB)
-    parser.add_argument("--metro-dir", type=Path, default=METRO_DIR)
-    parser.add_argument("--no-smoothing", action="store_true")
+    parser.add_argument("--raw-db", type=Path, default=DEFAULT_RAW_DB)
+    parser.add_argument("--config-dir", type=Path, default=DEFAULT_CONFIG_DIR)
+    parser.add_argument("--sources", type=Path, default=DEFAULT_SOURCE_REGISTRY)
+    commands = parser.add_subparsers(dest="mode", required=True)
+    catalog = commands.add_parser("import-catalog")
+    catalog.add_argument("--city", required=True)
+    catalog.add_argument("--input", type=Path, required=True, help="JSON array of reviewed catalog entries")
+    batch = commands.add_parser("import-batch")
+    batch.add_argument("--batch", type=Path, required=True, help="Reviewed batch metadata JSON")
+    batch.add_argument("--input", type=Path, required=True, help="Local CSV or JSONL observations")
+    resolve = commands.add_parser("resolve")
+    resolve.add_argument("--unmatched-id", required=True)
+    resolve.add_argument("--community-id", required=True)
+    resolve.add_argument("--corrections", type=Path)
+    demo = commands.add_parser("legacy-demo")
+    demo.add_argument("inputs", nargs="*", type=Path, help="Complete demo CSV/JSONL cohorts")
+    demo.add_argument("--input-dir", type=Path, default=RAW_DIR)
+    demo.add_argument("--db", type=Path, default=DEFAULT_DB)
+    demo.add_argument("--metro-dir", type=Path, default=METRO_DIR)
+    demo.add_argument("--no-smoothing", action="store_true")
     args = parser.parse_args()
+    if args.mode != "legacy-demo":
+        try:
+            store = RawObservationStore(args.raw_db, CityConfigRegistry.load(args.config_dir), SourceRegistry.load(args.sources))
+            if args.mode == "import-catalog":
+                result = {"catalog_entries": store.import_catalog(args.city, _local_json(args.input))}
+            elif args.mode == "import-batch":
+                spec = CollectionBatch.model_validate(_local_json(args.batch))
+                result = store.import_batch(spec, args.input.read_bytes(), lambda data: _rows_from_bytes(data, args.input.suffix.lower()))
+            else:
+                corrections = _local_json(args.corrections) if args.corrections else None
+                store.resolve(args.unmatched_id, args.community_id, corrections=corrections)
+                result = {"status": "matched"}
+        except (ValueError, KeyError, OSError) as error:
+            # Pydantic errors include raw input by default. CLI diagnostics keep that payload local.
+            if isinstance(error, ValidationError):
+                parser.error("; ".join(f"{item['loc']}: {item['type']}" for item in error.errors(include_input=False)))
+            parser.error(str(error))
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
     files = args.inputs or sorted({*args.input_dir.glob("*.jsonl"), *args.input_dir.glob("*.csv")})
     if not files:
         parser.error("No input CSV or JSONL files found")
