@@ -15,11 +15,12 @@ import h3
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from backend.app.config.city_config import CityConfigRegistry
 from backend.app.db.rent_store import (
     DEFAULT_DB, City, DataTier, RoomType, RentStore, SnapshotData,
 )
 from backend.app.engine.metro_provider import MetroNetwork
-from backend.app.services.geo import CoordType, distance_km, to_wgs84
+from backend.app.services.geo import CoordType, Coordinates, Point, distance_km, to_wgs84
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = ROOT / "data" / "raw" / "rent"
@@ -77,10 +78,8 @@ class RentObservation(BaseModel):
         room_type = str(values.get("room_type", "")).strip().lower()
         values["room_type"] = ROOM_ALIASES.get(room_type, room_type)
         observation = cls.model_validate(values)
-        lng, lat = to_wgs84(observation.lng, observation.lat, observation.coord_type)
-        if not (-180 <= lng <= 180 and -90 <= lat <= 90):
-            raise ValueError("Converted WGS-84 coordinates are out of range.")
-        return observation.model_copy(update={"lng": lng, "lat": lat, "coord_type": "wgs84"})
+        point = to_wgs84(Coordinates(lat=observation.lat, lng=observation.lng), observation.coord_type)
+        return observation.model_copy(update={"lng": point.lng, "lat": point.lat, "coord_type": "wgs84"})
 
 
 def _key(text: str) -> str:
@@ -133,11 +132,10 @@ def _rent_stats(rents, month, room, tier, updated_at, *, weights=None):
 
 
 def _station_index(network: MetroNetwork, index: int) -> dict:
-    lng, lat = map(float, network.coordinates[index])
-    name = network.names[index]
+    station = network.stations[index]
     return {
-        "station_id": _identifier(network.city, (name, lng, lat)),
-        "station_name": name, "lat": lat, "lng": lng,
+        "station_id": station.station_id, "station_name": station.name,
+        "lat": station.point.lat, "lng": station.point.lng,
     }
 
 
@@ -173,9 +171,9 @@ def _rollup(groups, *, city, month, room, tier, updated_at, smooth, station=Fals
             if donors:
                 combined = list(samples)
                 weights = [1.0] * len(samples)
-                point = (metadata["center_lng"], metadata["center_lat"])
+                point = Point(lat=metadata["center_lat"], lng=metadata["center_lng"])
                 for _, data, rents in donors:
-                    distance = distance_km(point, (data["center_lng"], data["center_lat"]))
+                    distance = distance_km(point, Point(lat=data["center_lat"], lng=data["center_lng"]))
                     combined.extend(rents)
                     weights.extend([1 / (1 + float(distance))] * len(rents))
                 statistics.update({
@@ -209,6 +207,7 @@ def ingest_records(
         return {"sample_count": 0, "rejected": rejected, "snapshots": 0}
     cities = {key[0] for key in cleaned}
     networks = {city: MetroNetwork.load(metro_dir / f"metro_{city}.json") for city in sorted(cities)}
+    configs = CityConfigRegistry.load()
     existing = store.locations(cities)
 
     all_locations = defaultdict(list)
@@ -221,18 +220,20 @@ def ingest_records(
         network = networks[row.city]
         if identity in existing:
             location = existing[identity]
-            lng, lat = location["lng"], location["lat"]
+            point = Point(lat=location["lat"], lng=location["lng"])
         else:
-            lng, lat = map(float, np.median([(item.lng, item.lat) for item in rows], axis=0))
-        indices, walk = network.nearest_stations((lng, lat))
-        station = _station_index(network, indices[0])
+            point = Point(lat=np.median([item.lat for item in rows]), lng=np.median([item.lng for item in rows]))
+        station_index, distance = network.nearest_station(point)
+        walk = configs[row.city].access
+        station = _station_index(network, station_index)
         location = existing.get(identity) or {
             "community_id": identity, "city": row.city, "name": row.community_name,
             "district": row.district, "subdistrict": row.subdistrict,
-            "lat": lat, "lng": lng,
-            "h3_res8": h3.latlng_to_cell(lat, lng, 8), "h3_res9": h3.latlng_to_cell(lat, lng, 9),
+            "lat": point.lat, "lng": point.lng,
+            "h3_res8": h3.latlng_to_cell(point.lat, point.lng, 8),
+            "h3_res9": h3.latlng_to_cell(point.lat, point.lng, 9),
             "nearest_station_id": station["station_id"], "nearest_station_name": station["station_name"],
-            "metro_walk_min": float(walk[0]),
+            "metro_walk_min": distance * (walk.detour_factor * 60 / walk.walk_speed_kmh),
         }
         if station["station_id"] != location["nearest_station_id"]:
             raise ValueError(f"Metro station data changed for {identity}; rebuild the rental database.")

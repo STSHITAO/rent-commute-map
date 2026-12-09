@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from backend.app.db.rent_store import RentStore, SnapshotData
-from backend.app.services.geo import bd09_to_wgs84, distance_km, wgs84_to_bd09
+from backend.app.services.geo import Point, bd09_to_wgs84, distance_km, wgs84_to_bd09
 from backend.scripts.collect_rent_listings import (
     CollectionPaused, LianjiaCollector, import_csv, load_catalog, parse_lianjia_html,
 )
@@ -38,10 +38,10 @@ def observation(name, rent, *, point=(121.48, 31.23), source="open_dataset", mon
 
 
 def test_bd09_to_wgs84_round_trip_under_ten_meters():
-    point = (121.4737, 31.2304)
-    bd = wgs84_to_bd09(*point)
-    assert distance_km(point, bd) > 0.1
-    assert distance_km(point, bd09_to_wgs84(*bd)) < 0.01
+    point = Point(lat=31.2304, lng=121.4737)
+    bd = wgs84_to_bd09(point)
+    assert abs(bd.lng - point.lng) > 0.001
+    assert distance_km(point, bd09_to_wgs84(bd)) < 0.01
 
 
 def test_rent_etl_filters_outliers_projects_coordinates_and_rolls_up(metro_data):
@@ -49,9 +49,9 @@ def test_rent_etl_filters_outliers_projects_coordinates_and_rolls_up(metro_data)
     cell = h3.latlng_to_cell(31.23, 121.48, 8)
     neighbor = sorted(set(h3.grid_disk(cell, 1)) - {cell})[0]
     neighbor_lat, neighbor_lng = h3.cell_to_latlng(neighbor)
-    lng, lat = wgs84_to_bd09(121.48, 31.23)
+    raw = wgs84_to_bd09(Point(lat=31.23, lng=121.48))
     rows = [
-        {**observation("甲", price), "lng": lng, "lat": lat, "coord_type": "bd09"}
+        {**observation("甲", price), "lng": raw.lng, "lat": raw.lat, "coord_type": "bd09"}
         for price in (1000, 1020, 1040, 1060, 5000, 499, 50001)
     ]
     rows.append(observation("乙", 2000, point=(neighbor_lng, neighbor_lat)))
@@ -64,7 +64,7 @@ def test_rent_etl_filters_outliers_projects_coordinates_and_rolls_up(metro_data)
     assert fine["甲"]["rent_median"] == 1030
     assert (fine["甲"]["rent_p25"], fine["甲"]["rent_p75"]) == (1015, 1045)
     assert fine["甲"]["h3_res9"] == h3.latlng_to_cell(31.23, 121.48, 9)
-    assert distance_km((fine["甲"]["lng"], fine["甲"]["lat"]), (121.48, 31.23)) < 0.01
+    assert distance_km(Point(lat=fine["甲"]["lat"], lng=fine["甲"]["lng"]), Point(lat=31.23, lng=121.48)) < 0.01
     assert fine["甲"]["nearest_station_name"] == "站0"
     assert grids[cell]["sample_count"] == 4
     assert grids[neighbor]["sample_count"] == 1

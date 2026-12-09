@@ -1,8 +1,15 @@
-fastapi
-pydantic>=2.0,<3.0
-numpy
-h3>=4.0,<5.0
-pytest
-httpx
-osmium>=4.3,<5.0
-uvicorn
+# Backend and existing local tooling (Python >=3.11).
+fastapi>=0.128,<0.129
+pydantic>=2.12,<3
+uvicorn>=0.40,<0.41
+numpy>=2.2,<3
+h3>=4.0,<5
+httpx>=0.28,<0.29
+
+# Offline graph build and frozen city-configuration format.
+osmium>=4.3,<5
+PyYAML>=6.0,<7
+tzdata>=2024.2; sys_platform == 'win32'
+
+# Tests and local verification.
+pytest>=9,<10

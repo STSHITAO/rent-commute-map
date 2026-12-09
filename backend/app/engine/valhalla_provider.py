@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 
+from ..services.geo import Point
 from .interfaces import RoutingProvider
 
 
@@ -24,14 +25,14 @@ def valhalla_is_reachable(client: httpx.Client) -> bool:
         return False
 
 
-def _location(point: tuple[float, float]) -> dict[str, float]:
-    return {"lon": point[0], "lat": point[1]}
+def _location(point: Point) -> dict[str, float]:
+    return {"lon": point.lng, "lat": point.lat}
 
 
 class ValhallaRoutingProvider(RoutingProvider):
     def __init__(
         self,
-        targets: Mapping[str, tuple[float, float]],
+        targets: Mapping[str, Point],
         client: httpx.Client,
         *,
         driving_peak_factor: float = 1.75,
@@ -47,7 +48,7 @@ class ValhallaRoutingProvider(RoutingProvider):
         self.batch_size = batch_size
 
     def get_commute_minutes(
-        self, origin: tuple[float, float], mode: str, target_ids: list[str]
+        self, origin: Point, mode: str, target_ids: list[str]
     ) -> dict[str, float]:
         costing = COSTING[mode]
         known_ids = list(dict.fromkeys(target for target in target_ids if target in self.targets))
@@ -58,7 +59,7 @@ class ValhallaRoutingProvider(RoutingProvider):
         return results
 
     def _matrix_batch(
-        self, origin: tuple[float, float], costing: str, batch: list[str]
+        self, origin: Point, costing: str, batch: list[str]
     ) -> dict[str, float]:
         response = self.client.post(
             "/sources_to_targets",
@@ -110,7 +111,7 @@ class ValhallaRoutingProvider(RoutingProvider):
 
     def get_isochrone(
         self,
-        center: tuple[float, float],
+        center: Point,
         mode: str,
         contour_minutes: Sequence[int],
         *,

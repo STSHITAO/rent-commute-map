@@ -1,296 +1,224 @@
-"""FastAPI boundary for the local rent and commute optimizer."""
+"""FastAPI MVP entry point. All request-time data and routing are local."""
 
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import TypeVar
+from typing import Callable
 
 import h3
-import httpx
-from fastapi import FastAPI, HTTPException, Request
-from pydantic import Field, field_validator
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
-from .db.rent_store import City, DataTier, RoomType, RentStore
-from .engine.composite_provider import CompositeRoutingProvider, MetroUnavailableError
-from .engine.metro_provider import MetroNetwork, MetroRoutingProvider
-from .engine.optimizer import CandidateCommunity, optimize
-from .engine.rent_optimizer import optimize_rents, resolve_room
-from .engine.valhalla_provider import (
-    VALHALLA_URL, ValhallaResponseError, ValhallaRoutingProvider, valhalla_is_reachable,
+from .config.city_config import CityConfig, CityConfigRegistry
+from .db.release_reader import Clock, LocalReleaseSource, ReleaseSnapshot, ReleaseSource, ReleaseUnavailable, local_today
+from .engine.interfaces import MetroPlanner, RoutingUnavailable
+from .engine.metro_provider import MetroNetwork, MetroProvider
+from .engine.moving_baseline import MovingBaselineRequired
+from .engine.optimizer import CandidateCommunity
+from .engine.rent_optimizer import effective_constraints, matches_request, optimize_rents
+from .read_api import read_router
+from .schemas.optimize import DebugOptimizeRequest, Issue, OptimizeRequest, OptimizeResponse
+from .schemas.optimize_output import release_metadata, render_optimize
+from .services.privacy import PrivateAccessLogFilter
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = ROOT / "data" / "processed"
+RoutingFactory = Callable[[CityConfig, ReleaseSnapshot | None], MetroPlanner | None]
+LOG = logging.getLogger(__name__)
+SAFE_FIELDS = frozenset(
+    OptimizeRequest.model_fields.keys()
+    | {"candidates", "workplace_id", "lat", "lng", "coord_type", "max_commute_minutes"}
 )
-from .schemas.optimize import (
-    CommuteDetail, Community, ContractModel, OptimizeRequest, OptimizeResponse,
-    Recommendation, WGS84Location, Workplace,
-)
-from .services.geo import CoordType, to_wgs84, wgs84_to_gcj02
-
-DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
-CITIES = ("shanghai", "nanjing")
-logger = logging.getLogger(__name__)
 
 
-class OptimizeAPIRequest(OptimizeRequest):
-    """Workplace and candidate longitude/latitude use the declared input coord_type."""
-
-    city: City
-    coord_type: CoordType = "wgs84"
-    candidates: list[CandidateCommunity] | None = None
-
-    @field_validator("candidates")
-    @classmethod
-    def unique_candidates(cls, candidates: list[CandidateCommunity] | None):
-        if candidates is not None and len({candidate.id for candidate in candidates}) != len(candidates):
-            raise ValueError("Candidate community IDs must be unique.")
-        return candidates
+def _http_status(body: OptimizeResponse) -> int:
+    return {"INVALID_INPUT": 422, "ROUTING_UNAVAILABLE": 503}.get(body.status, 200)
 
 
-class DisplayCommunity(Community):
-    gcj02_lat: float
-    gcj02_lng: float
-    rent_p25: float | None = None
-    rent_p75: float | None = None
-    sample_count: int | None = None
-    nearest_station_name: str | None = None
-    data_tier: DataTier | None = None
-
-
-class DisplayWorkplace(Workplace):
-    gcj02_lat: float
-    gcj02_lng: float
-
-
-class DisplayLocation(WGS84Location):
-    gcj02_lat: float
-    gcj02_lng: float
-
-
-class DisplayCommute(CommuteDetail):
-    workplace: DisplayWorkplace
-
-
-class DisplayRecommendation(Recommendation):
-    community: DisplayCommunity
-    commutes: list[DisplayCommute]
-
-
-class RentStatistics(ContractModel):
-    city: City
-    room_type: RoomType
-    snapshot_month: str
-    data_tier: DataTier
-    updated_at: str
-    rent_median: float
-    rent_p25: float
-    rent_p75: float
-    sample_count: int
-    community_count: int
-
-
-class GridHeatmapCell(RentStatistics):
-    h3_cell: str
-    center_lat: float
-    center_lng: float
-    gcj02_boundary: list[tuple[float, float]]
-    district: str
-    is_smoothed: bool
-    total_commute_minutes: float | None = None
-    monthly_rent_savings: float | None = None
-    feasible: bool | None = None
-
-
-class StationHeatmapPoint(RentStatistics):
-    station_id: str
-    station_name: str
-    lat: float
-    lng: float
-    gcj02_lat: float
-    gcj02_lng: float
-
-
-class CityHeatmap(ContractModel):
-    city: City
-    room_type: RoomType
-    snapshot_month: str | None
-    data_tier: DataTier | None
-    coarse_heatmap: list[GridHeatmapCell]
-    station_heatmap: list[StationHeatmapPoint]
-
-
-class OptimizeAPIResponse(OptimizeResponse):
-    lowest_rent: DisplayRecommendation | None = None
-    shortest_commute: DisplayRecommendation | None = None
-    most_balanced: DisplayRecommendation | None = None
-    best_value: DisplayRecommendation | None = None
-    midpoint: DisplayLocation | None = None
-    coarse_heatmap: list[GridHeatmapCell] = Field(default_factory=list)
-    pareto_frontier: list[DisplayRecommendation] = Field(default_factory=list)
-    snapshot_month: str | None = None
-    data_tier: DataTier | None = None
-
-
-Location = TypeVar("Location", bound=WGS84Location)
-
-
-def _normalize_point(point: Location, coord_type: CoordType) -> Location:
-    lng, lat = to_wgs84(point.longitude, point.latitude, coord_type)
-    return point.model_copy(update={"longitude": lng, "latitude": lat})
-
-
-def _display_point(point: WGS84Location) -> dict:
-    lng, lat = wgs84_to_gcj02(point.longitude, point.latitude)
-    return {**point.model_dump(), "gcj02_lat": lat, "gcj02_lng": lng}
-
-
-def _grid_display(row: dict) -> dict:
-    boundary = []
-    for lat, lng in h3.cell_to_boundary(row["h3_cell"]):
-        display_lng, display_lat = wgs84_to_gcj02(lng, lat)
-        boundary.append((display_lat, display_lng))
-    return {**row, "gcj02_boundary": boundary, "is_smoothed": bool(row["is_smoothed"])}
-
-
-def _station_display(row: dict) -> dict:
-    lng, lat = wgs84_to_gcj02(row["lng"], row["lat"])
-    return {**row, "gcj02_lat": lat, "gcj02_lng": lng}
-
-
-def _recommendation_display(recommendation: Recommendation, statistics: dict) -> dict:
-    community = _display_point(recommendation.community)
-    if row := statistics.get(recommendation.community.id):
-        community.update({
-            key: row[key]
-            for key in ("rent_p25", "rent_p75", "sample_count", "nearest_station_name", "data_tier")
-        })
-    return {
-        **recommendation.model_dump(exclude={"community", "commutes"}),
-        "community": community,
-        "commutes": [
-            {"workplace": _display_point(commute.workplace), "commute_minutes": commute.commute_minutes}
-            for commute in recommendation.commutes
-        ],
-    }
-
-
-def _serialize(result: OptimizeResponse, statistics: dict | None = None) -> dict:
-    response = {"baseline_monthly_rent": result.baseline_monthly_rent}
-    for category in ("lowest_rent", "shortest_commute", "most_balanced", "best_value"):
-        recommendation = getattr(result, category)
-        response[category] = (
-            _recommendation_display(recommendation, statistics or {}) if recommendation else None
-        )
-    return response
-
-
-def _routing(state, city, workplaces):
-    targets = {
-        str(index): (workplace.longitude, workplace.latitude)
-        for index, workplace in enumerate(workplaces)
-    }
-    metro_targets = {
-        str(index): targets[str(index)]
-        for index, workplace in enumerate(workplaces)
-        if workplace.mode == "metro"
-    }
-    network = state.metro.get(city)
-    metro = MetroRoutingProvider(network, metro_targets) if network and metro_targets else None
-    return CompositeRoutingProvider(metro, ValhallaRoutingProvider(targets, state.valhalla))
-
-
-def create_app(data_dir: Path = DATA_DIR, *, transport: httpx.BaseTransport | None = None) -> FastAPI:
+def create_app(
+    data_dir: Path = DATA_DIR, *, registry: CityConfigRegistry | None = None,
+    release_source: ReleaseSource | None = None, routing_factory: RoutingFactory | None = None,
+    clock: Clock = local_today, debug_allow_candidates: bool = False,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        configs = registry if registry is not None else CityConfigRegistry.load()
+        application.state.configs = configs
+        application.state.release_source = release_source if release_source is not None else LocalReleaseSource(data_dir.parent.parent)
         networks = {}
-        for city in CITIES:
-            try:
-                network = MetroNetwork.load(data_dir / f"metro_{city}.json")
-                if network.city != city:
-                    raise ValueError(f"Matrix city {network.city} does not match {city}")
-                networks[city] = network
-            except FileNotFoundError:
-                logger.warning("Metro matrix missing for %s", city)
-            except (OSError, KeyError, ValueError, TypeError):
-                logger.exception("Could not load metro matrix for %s", city)
+        for city in configs:
+            path = data_dir / f"metro_{city}.json"
+            if path.is_file():
+                try:
+                    network = MetroNetwork.load(path)
+                    if network.city != city:
+                        raise ValueError("Metro city mismatch")
+                    networks[city] = network
+                except (OSError, ValueError, TypeError, KeyError):
+                    LOG.warning("Local validation metro artifact could not be loaded", extra={"city_id": city})
+        application.state.validation_networks = networks
 
-        with httpx.Client(
-            base_url=VALHALLA_URL, timeout=10, trust_env=False, transport=transport
-        ) as client:
-            application.state.valhalla = client
-            application.state.metro = networks
-            application.state.rents = RentStore(data_dir / "rent_map.db")
+        access_log = logging.getLogger("uvicorn.access")
+        access_filter = PrivateAccessLogFilter()
+        access_log.addFilter(access_filter)
+        try:
             yield
+        finally:
+            access_log.removeFilter(access_filter)
 
     application = FastAPI(title="Rent and Commute Optimization", lifespan=lifespan)
 
-    @application.get("/health")
-    def health(request: Request):
-        state = request.app.state
-        accessible = valhalla_is_reachable(state.valhalla)
-        return {
-            "status": "ok" if accessible and len(state.metro) == len(CITIES) else "degraded",
-            "valhalla_reachable": accessible,
-            "metro": {city: state.metro[city].stats if city in state.metro else None for city in CITIES},
-        }
+    @application.middleware("http")
+    async def private_responses(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path in ("/api/v1/optimize", "/api/v1/routes/metro", "/api/v1/places/search"):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
 
-    @application.get(
-        "/api/v1/cities/{city}/heatmap", response_model=CityHeatmap, response_model_exclude_unset=True,
-    )
-    def city_heatmap(city: City, request: Request, room_type: RoomType = "2br"):
-        with request.app.state.rents.snapshot(city, room_type) as snapshot:
-            grids = snapshot.grids() if snapshot else []
-            stations = snapshot.stations() if snapshot else []
-            month = snapshot.month if snapshot else None
-            tier = snapshot.data_tier if snapshot else None
-        return {
-            "city": city, "room_type": room_type, "snapshot_month": month, "data_tier": tier,
-            "coarse_heatmap": [_grid_display(row) for row in grids],
-            "station_heatmap": [_station_display(row) for row in stations],
-        }
+    @application.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, error: RequestValidationError):
+        issues = [
+            Issue(code=entry["type"], field=next((
+                item for item in reversed(entry["loc"]) if isinstance(item, str) and item in SAFE_FIELDS
+            ), None))
+            for entry in error.errors()
+        ]
+        body = OptimizeResponse(status="INVALID_INPUT", reason_code="REQUEST_VALIDATION", issues=issues)
+        return JSONResponse(status_code=422, content=body.model_dump(mode="json"))
 
-    @application.post(
-        "/api/v1/optimize", response_model=OptimizeAPIResponse, response_model_exclude_unset=True,
-    )
-    def optimize_endpoint(body: OptimizeAPIRequest, request: Request):
-        workplaces = body.workplaces
-        candidates = body.candidates
-        if body.coord_type != "wgs84":
-            workplaces = [_normalize_point(point, body.coord_type) for point in workplaces]
-            if candidates is not None:
-                candidates = [_normalize_point(point, body.coord_type) for point in candidates]
-
-        internal = OptimizeRequest(
-            workplaces=workplaces, layout=body.layout,
-            max_total_commute_minutes=body.max_total_commute_minutes, max_monthly_rent=body.max_monthly_rent,
+    def routing_for(request: Request, config: CityConfig, snapshot: ReleaseSnapshot | None):
+        if routing_factory:
+            return routing_factory(config, snapshot)
+        network = (
+            snapshot.metro_network(config.city_id) if snapshot
+            else request.app.state.validation_networks.get(config.city_id)
         )
-        state = request.app.state
-        routing = _routing(state, body.city, workplaces)
+        fare_for = getattr(snapshot, "fare_provider", None)
+        access_for = getattr(snapshot, "access_index", None)
+        return MetroProvider(
+            network, config, fare_provider=fare_for(config.city_id) if fare_for else None,
+            access_index=access_for(config.city_id) if access_for else None,
+        ) if network is not None else None
+
+    def optimize_request(request: Request, body: OptimizeRequest, debug=None) -> OptimizeResponse:
+        def respond(status, reason, metadata=None):
+            return OptimizeResponse(
+                status=status, reason_code=reason, metadata=metadata, effective_constraints=effective_constraints(body),
+            )
+
+        config = request.app.state.configs.get(body.city)
+        if config is None:
+            return respond("INVALID_INPUT", "UNKNOWN_CITY")
         try:
-            if candidates is not None:
-                return _serialize(optimize(internal, candidates, routing))
+            works = [work.as_wgs84() for work in body.ordered_workplaces]
+            if body.moving and body.moving.current_home:
+                body.moving.current_home.as_wgs84()
+            if not all(config.contains_point(point) for point in works):
+                return respond("OUTSIDE_SERVICE_AREA", "WORKPLACE_OUTSIDE_SERVICE_AREA")
+        except ValueError:
+            return respond("INVALID_INPUT", "INVALID_COORDINATES")
+        if (body.rental_type, body.price_type) != ("entire", "listing"):
+            return respond("INSUFFICIENT_DATA", "UNIT_NOT_OPEN")
+        snapshot = unit = freshness = None
 
+        try:
+            if debug is not None:
+                if body.layout not in config.validation_layouts:
+                    return respond("INSUFFICIENT_DATA", "UNIT_NOT_OPEN")
+                candidates = []
+                for item in debug:
+                    point = item.as_wgs84()
+                    candidates.append(CandidateCommunity(
+                        id=item.id, name=item.name, district=item.district, point=point, rent=item.rent_median,
+                        h3_cell=h3.latlng_to_cell(point.lat, point.lng, 8), confidence="debug",
+                    ))
+            else:
+                if config.service_area.status != "verified" or not config.open_layouts:
+                    return respond("INSUFFICIENT_DATA", "CITY_NOT_OPEN")
+                if body.layout not in config.open_layouts:
+                    return respond("INSUFFICIENT_DATA", "UNIT_NOT_OPEN")
+                snapshot = request.app.state.release_source.pin()
+                if snapshot is None:
+                    return respond("INSUFFICIENT_DATA", "NO_ACTIVE_RELEASE")
+                unit = next((unit for unit in snapshot.units if matches_request(unit, body) and unit.accepted), None)
+                if unit is None:
+                    return respond("INSUFFICIENT_DATA", "UNIT_NOT_OPEN")
+                freshness = unit.freshness(clock(config))
+                if freshness == "stale":
+                    return respond("INSUFFICIENT_DATA", "UNIT_STALE", release_metadata(body, snapshot, unit, freshness))
+                candidates = snapshot.candidates(unit)
+            metadata = release_metadata(body, snapshot, unit, freshness)
+            if not candidates:
+                return respond("INSUFFICIENT_DATA", "NO_QUALIFIED_COMMUNITIES", metadata)
+            routing = routing_for(request, config, snapshot)
+            if routing is None:
+                return respond("ROUTING_UNAVAILABLE", "METRO_UNAVAILABLE", metadata)
+            return render_optimize(
+                body, optimize_rents(body, config, candidates, routing, works, debug=debug is not None),
+                metadata, debug=debug is not None,
+            )
+        except ReleaseUnavailable:
+            return respond("INSUFFICIENT_DATA", "RELEASE_UNAVAILABLE")
+        except RoutingUnavailable:
+            return respond("ROUTING_UNAVAILABLE", "METRO_UNAVAILABLE")
+        except MovingBaselineRequired:
+            return respond("INVALID_INPUT", "MOVING_BASELINE_REQUIRED")
+        except OverflowError:
+            return respond("INVALID_INPUT", "COST_OUT_OF_RANGE")
+        except ValueError:
+            if debug is not None:
+                return respond("INVALID_INPUT", "INVALID_DEBUG_CANDIDATES")
+            return respond("INSUFFICIENT_DATA", "RELEASE_UNAVAILABLE")
+
+    if debug_allow_candidates:
+        @application.post("/api/v1/optimize", response_model=OptimizeResponse)
+        def optimize_endpoint_debug(body: DebugOptimizeRequest, request: Request, response: Response):
+            result = optimize_request(request, body, body.candidates)
+            response.status_code = _http_status(result)
+            return result
+    else:
+        @application.post("/api/v1/optimize", response_model=OptimizeResponse)
+        def optimize_endpoint(body: OptimizeRequest, request: Request, response: Response):
+            result = optimize_request(request, body)
+            response.status_code = _http_status(result)
+            return result
+
+    @application.get("/health")
+    def health(request: Request, response: Response):
+        state = request.app.state
+        try:
+            snapshot = state.release_source.pin()
+            release_status = "loaded" if snapshot else "missing"
+        except ReleaseUnavailable:
+            snapshot, release_status = None, "invalid"
+        cities = []
+        for config in state.configs.values():
+            units = (unit for unit in snapshot.units if unit.city == config.city_id) if snapshot else ()
+            opened = set()
             try:
-                room = resolve_room(body.layout)
-            except KeyError as error:
-                raise HTTPException(status_code=422, detail="Database mode requires layout 1br, 2br or 3br.") from error
-            with state.rents.snapshot(body.city, room) as snapshot:
-                result = optimize_rents(internal, snapshot, routing)
-                month = snapshot.month if snapshot else None
-                tier = snapshot.data_tier if snapshot else None
-        except MetroUnavailableError as error:
-            raise HTTPException(status_code=503, detail=str(error)) from error
-        except httpx.RequestError as error:
-            raise HTTPException(status_code=503, detail="Local Valhalla is unreachable.") from error
-        except (httpx.HTTPStatusError, ValhallaResponseError) as error:
-            raise HTTPException(status_code=502, detail="Local Valhalla could not complete routing.") from error
+                for unit in units:
+                    if (
+                        unit.accepted and unit.coverage.qualified_communities
+                        and (unit.rental_type, unit.price_type) == ("entire", "listing")
+                        and unit.layout in config.open_layouts and unit.freshness(clock(config)) != "stale"
+                    ):
+                        opened.add(unit.layout)
+                traffic = routing_for(request, config, snapshot) is not None
+            except (RoutingUnavailable, ReleaseUnavailable):
+                opened.clear()
+                traffic = False
+            cities.append({
+                "city": config.city_id, "open_layouts": sorted(opened),
+                "rent_status": "available" if opened else release_status,
+                "traffic_status": "available" if traffic else "unavailable",
+            })
+        ready = any(city["open_layouts"] and city["traffic_status"] == "available" for city in cities)
+        response.status_code = 200 if ready else 503
+        return {"ready": ready, "release_id": snapshot.release_id if snapshot else None, "cities": cities}
 
-        return {
-            **_serialize(result.result, result.community_stats),
-            "snapshot_month": month, "data_tier": tier, "midpoint": _display_point(result.midpoint),
-            "coarse_heatmap": [_grid_display(row) for row in result.coarse_heatmap],
-            "pareto_frontier": [
-                _recommendation_display(row, result.community_stats) for row in result.frontier
-            ],
-        }
-
+    application.include_router(read_router(clock, routing_for))
     return application
 
 

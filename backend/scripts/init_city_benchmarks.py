@@ -9,7 +9,7 @@ import numpy as np
 
 from backend.app.db.rent_store import DEFAULT_DB, RentStore
 from backend.app.engine.metro_provider import MetroNetwork
-from backend.app.services.geo import distance_km
+from backend.app.services.geo import Point, distance_km, distances_km
 from backend.scripts.etl_rent_data import METRO_DIR, MONTH_PATTERN, ingest_records
 
 # Station anchors name illustrative local market zones. Amounts are benchmark assumptions.
@@ -49,26 +49,26 @@ def generate_benchmarks(network: MetroNetwork, month: str, *, communities_per_st
     city = network.city
     rng = np.random.default_rng(202612 + int(city == "nanjing"))
     anchors = [
-        (district, name, multiplier, network.coordinates[network.names.index(name)])
+        (district, name, multiplier, network.points[network.names.index(name)])
         for district, name, multiplier in ZONES[city]
         if name in network.names
     ]
     if not anchors:
         raise ValueError(f"No benchmark zone anchors matched {city} metro stations.")
-    anchor_points = np.array([anchor[3] for anchor in anchors])
-    core = anchor_points[0] if city == "nanjing" else network.coordinates[network.names.index("人民广场")]
+    anchor_points = [anchor[3] for anchor in anchors]
+    core = anchor_points[0] if city == "nanjing" else network.points[network.names.index("人民广场")]
     floor, premium, range_km = MARKETS[city]
-    for index, (name, station) in enumerate(zip(network.names, network.coordinates, strict=True)):
-        station_distances = distance_km(station, network.coordinates)
+    for index, (name, station) in enumerate(zip(network.names, network.points, strict=True)):
+        station_distances = distances_km(station, network.points)
         other = station_distances[station_distances > 0]
         close_offset = min(0.08, float(other.min()) * 0.28) if other.size else 0.08
         for community_index in range(communities_per_station):
             angle = rng.uniform(0, 2 * np.pi)
             offset = close_offset if community_index == 0 else rng.uniform(0.15, 0.75)
-            lat = station[1] + offset * np.sin(angle) / 110.95
-            lng = station[0] + offset * np.cos(angle) / (110.95 * np.cos(np.radians(lat)))
-            point = (lng, lat)
-            district, subdistrict, factor, _ = anchors[int(distance_km(point, anchor_points).argmin())]
+            lat = station.lat + offset * np.sin(angle) / 110.95
+            lng = station.lng + offset * np.cos(angle) / (110.95 * np.cos(np.radians(lat)))
+            point = Point(lat=lat, lng=lng)
+            district, subdistrict, factor, _ = anchors[int(distances_km(point, anchor_points).argmin())]
             center_distance = float(distance_km(core, point))
             reference_rent = (floor + premium * np.exp(-((center_distance / range_km) ** 1.2))) * factor
             reference_rent *= rng.uniform(0.87, 1.14)

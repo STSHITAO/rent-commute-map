@@ -1,0 +1,27 @@
+city_id: shanghai
+display_name: 上海
+timezone: Asia/Shanghai
+service_area: {kind: bbox, status: draft, west_lng: 120.85, south_lat: 30.65, east_lng: 122.10, north_lat: 31.89}
+validation_layouts: [1br, 2br]
+open_layouts: []
+metro_build:
+  extract_ids: [shanghai, jiangsu]
+  network_ids: [shanghai_metro]
+  transfer_evidence: shanghai_transfers.json
+  station_merge_max_m: 300
+  transfer_max_m: 250
+  speeds_kmh: {urban: 35, outer: 50}
+  outer_min_km: 2.5
+  dwell_minutes: 0.5
+  initial_wait_minutes: 3
+access: {walk_speed_kmh: 4.5, detour_factor: 1.3, home_index_max_minutes: 25, coverage_walk_minutes: 15, verified_walk_artifact: null}
+baseline: {min_qualified_communities: 3}
+fare:
+  policy_id: sh-base-2026-12-01
+  effective_from: '2026-12-01'
+  passenger: adult_full
+  source_url: https://jtw.sh.gov.cn/zxzfxx/20261120/cf0d77dcb4414d5dbdc13b0edb455bba.html
+  covered_scope_ids: [shanghai_unified_base]
+  excluded_scope_ids: [maglev, jinshan_railway, airport_link, later_suburban_rail]
+  tiers: [[4000, 300], [8000, 400], [12000, 500], [16000, 600], [23000, 700], [30000, 800], [40000, 900], [50000, 1000]]
+  tail: {after_m: 50000, step_m: 15000, add_fen: 100}

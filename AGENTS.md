@@ -1,22 +1,30 @@
-# Project: Rent & Commute Optimization Engine
+# Rent Commute Map 开发规范
 
-## 1. Current Phase (STRICT)
-- We are in **Phase 1: Single-City Core Algorithm & Engine Prototype**.
-- Focus ONLY on Python backend schemas, routing interfaces, optimization engine, and unit tests.
-- DO NOT scaffold WeChat Mini Program frontend or web scrapers yet.
+## 1. 规范来源与范围
 
-## 2. Hard Architecture Rules
-1. **Zero Commercial Map APIs:** NEVER call Amap (高德), Tencent Maps, or Baidu Maps HTTP APIs. All routing must use local Valhalla (for driving/cycling/walking) or a local static metro graph matrix.
-2. **Coordinate System Iron Law:**
-   - ALL internal storage, H3 indexing, Valhalla requests, and graph calculations MUST use **WGS-84**.
-   - Conversion to **GCJ-02** is ONLY permitted at the final API response serialization layer (reuse math logic from `refs/coordTransform_py`).
-3. **Library Versions (No Legacy APIs):**
-   - Python 3.11+, FastAPI, Pydantic v2 (`pydantic>=2.0`), SQLAlchemy 2.0, NumPy, Pytest.
-   - **H3 v4 ONLY (`h3>=4.0`):** Use `h3.latlng_to_cell`, `h3.cell_to_boundary`. NEVER use deprecated v3 functions like `geo_to_h3`.
-4. **Reference Usage (`refs/` is READ-ONLY):**
-   - Check `refs/routing-py/routingpy/routers/valhalla.py` for exact Valhalla `/isochrone` and `/sources_to_targets` payload schemas.
-   - Check `refs/JapanRent_insight` ONLY for dual-point commute overlap and rent median/IQR statistics. NEVER copy its Selenium scraper or Folium UI.
+- [PRD V1.3 冻结版](docs/PRD.md)是需求依据，[TECH_SPEC](docs/TECH_SPEC.md)冻结 WP1–WP4 的实现边界。遇到冲突先按 PRD 核对，涉及产品口径的变更须显式评审。
+- 当前执行 **WP0**，限于审计、契约、开发规范及依赖基线。后续工作包须经确认再启动。南京是首发验收城市，上海是双城配置验证样本及第二阶段城市。生产范围以城市、户型和数据口径各自通过发布验收为准。
+- MVP 生产通勤仅开放地铁与步行接驳，含已核验的短距离直接步行特例。生产就绪和默认自动测试不依赖 Docker 或常驻 Valhalla。保留本地 Valhalla 适配器供 V1.1 道路模式使用。小程序、支付权益与广告遵循独立工作包和关卡，禁止提前实施。禁止 24 小时线上采集。
 
-## 3. Code Quality & Verification
-- Define strict Pydantic models and abstract `RoutingProvider` interfaces before implementing concrete engines.
-- Every core algorithm change must include deterministic `pytest` unit tests.
+## 2. 架构与算法红线
+
+- **零商业地图 API。** 严禁调用高德、腾讯或百度的 HTTP 算路及地理编码接口。地点搜索使用经批准的本地地点库。交通使用已验收的静态产物和本地校验。
+- **内部仅使用 WGS-84。** 存储、索引、距离及路由的业务代码一律传递具名字段或类型（`lat`、`lng`）。禁止传递裸坐标二元组。仅在 H3、GeoJSON、Valhalla 适配边界显式解包和重排。GCJ-02、BD-09 在 API 或 ETL 入口归一化，仅在 API 展示出口附带明确标注的 GCJ-02。使用 H3 v4 API。
+- **城市由配置驱动。** 引擎、发布流程和公共 API 禁止按 `nanjing`、`shanghai` 等城市名称或 ID 硬编码业务分支，禁止以枚举将城市锁定为双城。服务范围、运营系统、地铁与接驳参数、官方票价及开放户型由 `config/cities/<city>.yaml` 加载。新增城市通过配置、数据和独立验收接入。
+- **全量求解。** 在固定版本下搜索全部合格小区。H3 仅用于展示或聚合，禁止固定网格或站点数截断。住宅端按用户上限枚举全部站点，公司端全站计算或使用经证明安全的步行下界剪枝。未验证直走不得参加正式竞争。放宽条件须补算新增站点和路线，或使用覆盖新边界的完整缓存。只允许明示、经用户确认的调整。
+- **约束和目标分离。** 请求显式区分 `single`（一个工作地）和 `couple`（两个工作地），个人上限由用户给出。双人总上限默认 `null`，单人禁止启用。独立求解各代表方案，Pareto 另算。单人的时间换租金阶梯免费。部分路由失败、数据不足与正式无解分开声明。不得用四舍五入后的显示值判断可行性。
+- **固定路线策略与真实基准。** 每人采用最快有效路线，等时且费用已知时优先低价，再按稳定 ID。独立计费，未知票价保留 `null`。全量结论受数据覆盖及路线策略约束。理论区域租金基准只比较租金。当前住址、现金节省和回本按可比且已知的实际或同模型数据计算，可退押金与不可退损失分开。
+
+## 3. 数据与发布红线
+
+- **双库物理分离。** 本地受控观测库为 `data/local/raw_observations.db`。生产只读聚合库为 `releases/<release_id>/rent_map.db`，由只读连接打开。禁止生产采集，禁止将原始明细、无关个人信息、原始库和密钥上传到生产或提交到 Git。只使用经来源登记和批准的数据。禁止绕过访问限制、验证码或授权。保留必要来源及许可披露。
+- **拒绝模拟发布。** `benchmark_seed` 仅限测试和本地演示。生产发布守卫必须拒绝任何此类记录、未经批准的来源、原始明细或无关个人信息。低置信估计与过期数据仅供已标注的参考。
+- **独立发布单元。** 每个 `city + layout + rental_type + price_type` 单元单独验收和版本化。按发布前 7–14 天窗口采集并去重。禁止跨季混算。按城市当地日历对 `observed_to` 计龄，0–90 天正常、91–120 天警告、超过 120 天关闭正式推荐。
+- **完整性与回滚。** 单区县、部分来源或部分户型采集不得覆盖未完整验收的城市单元，也不得改动其他户型有效快照。交通、票价、算法更新、重新打包和回滚不刷新租金版本及观测日期。发布先校验，再原子切换指针，每个请求固定同一版本。
+- **隐私。** 未登录查询默认不持久化，日志及公共缓存禁止明文精确坐标和详细地址。数据授权、地图和主体资格按 Gate 0 核验，支付及幂等发货仅在 Gate 4 验收。
+
+## 4. 环境与验证
+
+- 使用本项目独立 Python 3.11+ 环境，例如仓库 `.venv` 或 Conda `rent-map`。从 `backend/requirements.txt` 安装依赖，禁止污染或变更共享环境。Windows 使用项目解释器绝对路径或 `conda run --no-capture-output -n rent-map ...`。
+- 技术栈为 FastAPI、Pydantic v2、Uvicorn、NumPy、H3 v4、标准库 `sqlite3`、PyYAML 与 pytest。离线构图可用 pyosmium。运行、测试和构建不依赖未跟踪的 `refs/`。
+- 每项变更须附确定性 pytest 验证，等价行为须保留独立穷举对照。默认套件离线运行，不调用实时房源站点或本地 Docker 服务。道路集成冒烟须显式选入。真实数据、精度与性能验收另按 [PRD 第 14 节](docs/PRD.md#14-mvp-验收标准南京首发)留证。

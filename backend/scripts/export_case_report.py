@@ -6,10 +6,13 @@ import json
 from pathlib import Path
 
 import h3
+import numpy as np
 from fastapi.testclient import TestClient
 
-from backend.app.engine.metro_provider import MetroNetwork, MetroRoutingProvider
+from backend.app.db.rent_store import RentStore
+from backend.app.engine.metro_provider import MetroNetwork
 from backend.app.main import DATA_DIR, create_app
+from backend.app.services.geo import Point, distances_km
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = (
@@ -23,16 +26,16 @@ CATEGORIES = (
     ("most_balanced", "通勤最均衡"), ("best_value", "广义成本最低"),
 )
 METHOD = (
-    "租金为 benchmark_seed 冷启动模拟值。通勤为真实 OSM 地铁矩阵的静态估算。"
+    "租金取本地演示库的统计值，来源层级在标题中标明。通勤为地铁矩阵的静态估算。"
     "每人单程上限 60 分钟，两人合计上限 90 分钟，时间价值均为 40 元/小时。"
-    "数据库未提供交通费，广义成本按租金和通勤时间估算。"
+    "票价保持未知，综合成本最低暂不可用。"
 )
 
 
 def _workplace(network: MetroNetwork, name: str) -> dict:
-    lng, lat = map(float, network.coordinates[network.names.index(name)])
+    point = network.points[network.names.index(name)]
     return {
-        "name": name, "longitude": lng, "latitude": lat, "mode": "metro",
+        "name": name, "longitude": point.lng, "latitude": point.lat,
         "max_commute_minutes": 60, "time_value_yuan_per_hour": 40,
     }
 
@@ -41,22 +44,22 @@ def _money(amount: float, *, signed: bool = False) -> str:
     return (f"{amount:+,.2f}" if signed else f"{amount:,.2f}").rstrip("0").rstrip(".")
 
 
-def _comparison_rows(result: dict, midpoint_minutes: list[float]) -> list[list[str]]:
+def _comparison_rows(result: dict) -> list[list[str]]:
     baseline = result["baseline_monthly_rent"]
     rows = [[
-        "几何中点基准", "中点周边同户型样本", _money(baseline), "—",
-        " / ".join(f"{minute:.1f}" for minute in midpoint_minutes), f"{sum(midpoint_minutes):.1f}",
+        "几何中点基准", "中点周边同户型样本", _money(baseline) if baseline is not None else "—", "—", "—", "—",
     ]]
     for key, label in CATEGORIES:
         recommendation = result[key]
         if recommendation is None:
-            rows.append([label, "无满足约束的小区", "—", "—", "—", "—"])
+            reason = "综合成本暂不可用" if key == "best_value" else "无满足约束的小区"
+            rows.append([label, reason, "—", "—", "—", "—"])
             continue
         community = recommendation["community"]
         commute = [entry["commute_minutes"] for entry in recommendation["commutes"]]
         rows.append([
             label, community["name"], _money(community["monthly_rent"]),
-            _money(recommendation["monthly_rent_savings"], signed=True),
+            _money(baseline - community["monthly_rent"], signed=True) if baseline is not None else "—",
             " / ".join(f"{value:.1f}" for value in commute),
             f"{recommendation['total_commute_minutes']:.1f}",
         ])
@@ -75,8 +78,8 @@ def _markdown(title, budget, result, rows):
         f"# {title}\n\n"
         f"两居月租预算 **{budget:,} 元**。快照月份 **{result['snapshot_month']}**。\n\n"
         f"{METHOD}\n\n{all_rows}\n\n"
-        f"共评估 {len(result['coarse_heatmap'])} 个粗网格。"
-        "中点基准的通勤时间在几何中点测算，租金取中点周边同户型样本的中位数。\n"
+        f"地图展示 {len(result['coarse_heatmap'])} 个租金网格。"
+        "理论基准仅比较租金，取中点周边同户型小区参考租金的中位数。\n"
     )
 
 
@@ -127,7 +130,7 @@ th {{ background:#dde6dd; }} .legend {{ font-size:.9em; }}
 <p>两居预算 {budget:,} 元 / 月 · {html.escape(result["snapshot_month"])} · {html.escape(result["data_tier"])}</p>
 <p>{METHOD}</p>
 <div id="map" aria-label="通勤与租金交互地图">加载交互地图需要连接 Leaflet 资源。通过本地 HTTP 打开可加载 OSM 底图。</div>
-<p class="legend">绿色网格表示月租低于中点基准，橙色表示高于基准。虚线表示网格中心未满足硬约束。蓝色为工作地，深灰色为中点，紫色为推荐小区。</p>
+<p class="legend">绿色网格表示月租低于中点基准，橙色表示高于基准。虚线表示网格内未发现满足硬约束的小区。蓝色为工作地，深灰色为中点，紫色为推荐小区。</p>
 <div class="table"><table><thead><tr>{table_head}</tr></thead><tbody>{table_rows}</tbody></table></div>
 </main>
 <script id="case-data" type="application/json">{data}</script>
@@ -154,7 +157,7 @@ if (window.L) {{
     }};
     const labelNumber = (value) => value == null ? "—" : Number(value).toLocaleString("zh-CN", {{ maximumFractionDigits:1 }});
     for (const cell of data.cells) {{
-        const color = cell.saving >= 0 ? "#1a7654" : "#a54b25";
+        const color = cell.saving == null ? "#59665d" : (cell.saving >= 0 ? "#1a7654" : "#a54b25");
         L.polygon(cell.boundary, {{
             weight:1, color, dashArray:cell.feasible ? null : "3 3",
             fillOpacity:Math.min(.62, .15 + Math.abs(cell.saving || 0) / 5500)
@@ -193,28 +196,67 @@ if (window.L) {{
 
 
 def export_reports(data_dir: Path, output_dir: Path) -> None:
+    """Regenerate the historical local demo using WP2, isolated from production."""
     output_dir.mkdir(parents=True, exist_ok=True)
     networks = {city: MetroNetwork.load(data_dir / f"metro_{city}.json") for city in ("shanghai", "nanjing")}
-    with TestClient(create_app(data_dir)) as client:
+    store = RentStore(data_dir / "rent_map.db")
+    with TestClient(create_app(data_dir, debug_allow_candidates=True)) as client:
         for slug, city, title, first, second, budget in CASES:
             network = networks[city]
             workplaces = [_workplace(network, name) for name in (first, second)]
+            with store.snapshot(city, "2br") as snapshot:
+                if snapshot is None:
+                    raise ValueError(f"No local demo rent data for {city}; initialize the benchmark first.")
+                homes, grids = snapshot.communities(), snapshot.grids()
+                month, tier = snapshot.month, snapshot.data_tier
             response = client.post("/api/v1/optimize", json={
-                "city": city, "layout": "2br", "workplaces": workplaces,
+                "city": city, "layout": "2br", "mode_type": "couple", "commute_mode": "metro",
+                "workplaces": [{
+                    "workplace_id": key, "name": work["name"], "lat": work["latitude"], "lng": work["longitude"],
+                    "coord_type": "wgs84", "max_commute_minutes": work["max_commute_minutes"],
+                    "time_value_yuan_per_hour": work["time_value_yuan_per_hour"],
+                } for key, work in zip(("A", "B"), workplaces, strict=True)],
                 "max_monthly_rent": budget, "max_total_commute_minutes": 90,
+                "candidates": [{
+                    "id": row["community_id"], "name": row["name"], "district": row["district"],
+                    "lat": row["lat"], "lng": row["lng"], "coord_type": "wgs84", "rent_median": row["rent_median"],
+                } for row in homes],
             })
             response.raise_for_status()
-            result = response.json()
-            if result["baseline_monthly_rent"] is None:
-                raise ValueError(f"{city} has no 2br baseline rent; initialize the database first.")
-            midpoint = result["midpoint"]
-            routing = MetroRoutingProvider(network, {
-                str(index): (place["longitude"], place["latitude"]) for index, place in enumerate(workplaces)
-            })
-            minutes = routing.get_commute_minutes(
-                (midpoint["longitude"], midpoint["latitude"]), "metro", ["0", "1"],
+            evaluated = response.json()
+            midpoint = Point(
+                lat=sum(work["latitude"] for work in workplaces) / 2,
+                lng=sum(work["longitude"] for work in workplaces) / 2,
             )
-            rows = _comparison_rows(result, [minutes["0"], minutes["1"]])
+            distances = distances_km(midpoint, [Point(lat=row["lat"], lng=row["lng"]) for row in homes])
+            baseline = None
+            for radius in (1, 3):
+                near = [row["rent_median"] for row, distance in zip(homes, distances, strict=True) if distance <= radius]
+                if len(near) >= 3:
+                    baseline = float(np.median(near))
+                    break
+            feasible = set(evaluated["feasible_h3_cells"])
+            result = {
+                "baseline_monthly_rent": baseline, "snapshot_month": month, "data_tier": tier,
+                "midpoint": {"latitude": midpoint.lat, "longitude": midpoint.lng},
+                "coarse_heatmap": [{
+                    **row, "monthly_rent_savings": None if baseline is None else baseline - row["rent_median"],
+                    "total_commute_minutes": None, "feasible": row["h3_cell"] in feasible,
+                } for row in grids],
+            }
+            for key, _ in CATEGORIES:
+                scheme = evaluated["schemes"][key]
+                result[key] = None if scheme is None else {
+                    "community": {
+                        "name": scheme["community"]["name"], "monthly_rent": scheme["community"]["rent_median"],
+                        "latitude": scheme["community"]["point"]["lat"], "longitude": scheme["community"]["point"]["lng"],
+                    },
+                    "commutes": [
+                        {"commute_minutes": commute["one_way_minutes"]} for commute in scheme["commute_by_workplace"]
+                    ],
+                    "total_commute_minutes": scheme["total_commute_minutes"],
+                }
+            rows = _comparison_rows(result)
             markdown = _markdown(title, budget, result, rows)
             (output_dir / f"{slug}.md").write_text(markdown, encoding="utf-8")
             (output_dir / f"{slug}.html").write_text(

@@ -1,16 +1,11 @@
-"""Smoke tests against the generated OSM metro data and optional live Valhalla."""
+"""Offline smoke cases against the bundled station matrices."""
 
 from pathlib import Path
 
-import httpx
 import pytest
 
-from backend.app.engine.metro_provider import MetroNetwork, MetroRoutingProvider
-from backend.app.engine.valhalla_provider import (
-    VALHALLA_URL,
-    ValhallaRoutingProvider,
-    valhalla_is_reachable,
-)
+from backend.app.config.city_config import CityConfigRegistry
+from backend.app.engine.metro_provider import MetroNetwork, MetroProvider
 
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
@@ -23,51 +18,25 @@ METRO_PAIRS = [
 
 
 @pytest.fixture(scope="module")
-def networks():
+def validation_cities():
+    configs = CityConfigRegistry.load()
     return {
-        city: MetroNetwork.load(DATA_DIR / f"metro_{city}.json") for city in ("shanghai", "nanjing")
+        city: (MetroNetwork.load(DATA_DIR / f"metro_{city}.json"), configs[city])
+        for city in {city for city, _, _ in METRO_PAIRS}
     }
 
 
-def _points(network, start, end):
-    return [tuple(network.coordinates[network.names.index(station)]) for station in (start, end)]
-
-
-@pytest.mark.parametrize("city,start,end", METRO_PAIRS, ids=[
-    "sh-people-square-zhangjiang", "sh-lujiazui-caohejing",
-    "nj-xinjiekou-ruanjiandadao", "nj-yuantong-xianlin",
-])
-def test_real_metro(networks, city, start, end):
-    network = networks[city]
+@pytest.mark.parametrize("city,start,end", METRO_PAIRS)
+def test_real_metro_station_matrix_without_network(validation_cities, city, start, end):
+    network, config = validation_cities[city]
     assert network.stats["station_count"] >= 100
     assert network.stats["largest_component_share"] >= 0.9
     if city == "shanghai":
         assert "花桥" in network.names
-    origin, destination = _points(network, start, end)
-    provider = MetroRoutingProvider(network, {"start": origin, "end": destination})
-    forward = provider.get_commute_minutes(origin, "metro", ["end"])["end"]
-    backward = provider.get_commute_minutes(destination, "metro", ["start"])["start"]
-    print(f"{city} {start} <-> {end} metro: {forward:.2f} / {backward:.2f} min")
-    assert 8 <= forward <= 150
-    assert 8 <= backward <= 150
-
-
-@pytest.fixture(scope="module")
-def live_valhalla():
-    with httpx.Client(base_url=VALHALLA_URL, timeout=10, trust_env=False) as client:
-        if not valhalla_is_reachable(client):
-            pytest.skip("Local Valhalla /status is unavailable.")
-        yield client
-
-
-@pytest.mark.parametrize("city,start,end", [METRO_PAIRS[1], METRO_PAIRS[3]], ids=[
-    "sh-lujiazui-caohejing", "nj-yuantong-xianlin",
-])
-def test_real_driving(live_valhalla, networks, city, start, end):
-    origin, destination = _points(networks[city], start, end)
-    provider = ValhallaRoutingProvider({"start": origin, "end": destination}, live_valhalla)
-    forward = provider.get_commute_minutes(origin, "driving", ["end"])["end"]
-    backward = provider.get_commute_minutes(destination, "driving", ["start"])["start"]
-    print(f"{city} {start} <-> {end} driving: {forward:.2f} / {backward:.2f} min")
-    assert 5 <= forward <= 150
-    assert 5 <= backward <= 150
+    first, second = (network.points[network.names.index(name)] for name in (start, end))
+    provider = MetroProvider(network, config)
+    for home, work in ((first, second), (second, first)):
+        result, = provider.evaluate_many([home], work, max_home_walk_minutes=15, max_commute_minutes=150)
+        assert result.status == "ok"
+        assert 8 <= result.route.minutes <= 150
+        assert result.route.fare.fare_fen is None

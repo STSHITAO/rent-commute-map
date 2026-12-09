@@ -1,5 +1,6 @@
 """Dispatch each commute mode to the corresponding local provider."""
 
+from ..services.geo import Point
 from .interfaces import RoutingProvider
 
 
@@ -13,7 +14,7 @@ class CompositeRoutingProvider(RoutingProvider):
         self.valhalla = valhalla
 
     def get_commute_minutes(
-        self, origin: tuple[float, float], mode: str, target_ids: list[str]
+        self, origin: Point, mode: str, target_ids: list[str]
     ) -> dict[str, float]:
         if mode == "metro":
             if self.metro is None:
