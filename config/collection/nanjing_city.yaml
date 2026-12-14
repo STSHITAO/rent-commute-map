@@ -1,0 +1,85 @@
+city: nanjing
+code: nj
+geo_dir: multi/geo/city
+legacy_sha256: 2680f23fdbc2e18fc0a6ce832178a4237a22ee78f4f92d2674e9d8fba9503993
+legacy_blob: cea8a97d3f3d711fb58f31fb9d189143dabef3db
+legacy_url: https://github.com/shuijingoj/LianJiaCommunityData/blob/e4313253a189f6d4f708ebb784572f9773178f68/community_data_2019.02/nj/baseinfo.csv
+prior: multi/gulou-issuer-1214/research.db
+external_family: njzl
+boundaries: nanjing_districts.json
+pbf: data/valhalla/jiangsu-latest.osm.pbf
+supplement: multi/geo/all_points.json
+market_labels:
+  雨花: [雨花台区]
+  江北新区: [浦口区, 六合区]
+  江北: [浦口区, 六合区]
+  仙林: [栖霞区]
+  城南: [雨花台区, 秦淮区]
+  城北: [栖霞区, 鼓楼区]
+  河西: [建邺区, 鼓楼区]
+catalogs:
+  - {path: catalog/osm_district_pending.json, source: osm, license: ODbL-1.0, url: "https://www.openstreetmap.org/copyright"}
+  - {path: gulou/nj-gulou-20261212/osm_extra.json, source: osm_extra, license: ODbL-1.0, url: "https://www.openstreetmap.org/copyright"}
+  - {path: multi/geo/city/apartments.json, source: osm_apartments, license: ODbL-1.0, url: "https://www.openstreetmap.org/copyright"}
+  - {path: multi/geo/city/checked.json, source: extra}
+district_options:
+  鼓楼区:
+    prior_districts: [下关区]
+    zones: [大桥南路]
+    reviewed: [gulou/coords/reviewed_aliases.json, multi/reviewed.json, multi/geo/aliases.json]
+    mixed_use: [君临国际, 中商万豪, 丽晶国际, 中海凯旋门, 中环国际, 华贸国际, 苏宁环球大厦]
+    district_review: [西祠胡同]
+    aliases:
+      金陵湾:
+        name: 恒盛金陵湾
+        id: lj-nj-1411059825765
+        links: ["https://nj.sell.house365.com/community/d1.html"]
+  秦淮区:
+    prior_districts: [白下区]
+  江宁区:
+    mixed_use: [万科都荟天地, 都荟天地城]
+    product_review: [紫元府, 城市之光]
+    aliases:
+      万科都荟天地:
+        name: 都荟天地城
+        id: fang-map-nj-1810178606
+        links: ["https://www.njhouse.com.cn/project/info/109020/homePage.html", "https://house.leju.com/nj/139889/xinxi/"]
+  玄武区:
+    product_review: [新世界百货]
+  雨花台区:
+    district_review: [都荟天地城, 龙西新寓]
+    product_review: [MIX悦享家]
+  栖霞区:
+    product_review: [绿地万科云都会]
+zones:
+  江北新区: [浦口区, 六合区]
+# Explicitly keyed by list UI. Zone tags are not additional administrative districts.
+districts:
+  玄武区: {njzl: 1, house365: 2, leyoujia: 4}
+  秦淮区: {njzl: 2, house365: 5, leyoujia: 3}
+  建邺区: {njzl: 3, house365: 4, leyoujia: 2}
+  栖霞区: {njzl: 6, house365: 7, leyoujia: 6}
+  雨花台区: {njzl: 7, house365: 3, leyoujia: 5}
+  江宁区: {njzl: 8, house365: 6, leyoujia: 7}
+  浦口区: {njzl: 5, house365: 9, leyoujia: 8}
+  六合区: {njzl: 9, house365: 10, leyoujia: 9}
+  江北新区: {njzl: 12, house365: 8}
+  溧水区: {njzl: 10, house365: 11, leyoujia: 10}
+  高淳区: {njzl: 11, house365: 12, leyoujia: 11}
+  鼓楼区: {njzl: 4, house365: 1, leyoujia: 1}
+sources:
+  njzl:
+    adapter: core:municipal
+    interval_seconds: 11
+    page_size: 20
+    first: https://njzl.njfcj.gov.cn/rent/houselist/r-1_d-{area}_h-{rooms}_ru-1
+    next: https://njzl.njfcj.gov.cn/rent/houselist/r-1_d-{area}_h-{rooms}_ru-1_p-{page}
+    index_parameter: district_index
+    product: residential
+  house365:
+    adapter: local:house365
+    interval_seconds: 4
+    page_size: 40
+    first: https://nj.rent.house365.com/district_rent/d{area}-h{rooms}-r1-x1.html
+    next: https://nj.rent.house365.com/district_rent/d{area}-h{rooms}-p{page}-r1-x1.html
+    product: residential

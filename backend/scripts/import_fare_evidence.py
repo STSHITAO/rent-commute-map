@@ -7,6 +7,7 @@ import unicodedata
 from collections import defaultdict
 from pathlib import Path
 
+from backend.app.db.release_files import checksum
 from backend.app.engine.fare_provider import FareMatrix, MatrixFareProvider
 from backend.app.engine.metro_provider import MetroNetwork
 from backend.scripts.build_metro_graph import read_json, write_artifact
@@ -16,9 +17,11 @@ FARE_FIELDS = (
     "board_station_name", "alight_station_name", "board_station_id", "alight_station_id",
     "fare_scope_id", "evidence_type", "evidence_id", "fare_fen", "fare_yuan", "billed_distance_m",
 )
-TRUTH_FIELDS = ("case_id", "source_id", "home_lat", "home_lng", "workplace_lat", "workplace_lng", "observed_minutes")
+TRUTH_FIELDS = ("case_id", "source_id", "home_lat", "home_lng", "workplace_lat", "workplace_lng", "observed_minutes",
+                "observed_at", "evidence_id", "area", "distance_band", "transfers", "lines",
+                "home_walk_band", "work_walk_band", "time_condition")
 HOLDOUT_FIELDS = ("city", "layout", "rental_type", "price_type", "source_id", "source_listing_id",
-                  "community_id", "monthly_rent", "evidence_id")
+                  "community_id", "monthly_rent", "evidence_id", "observed_at")
 
 
 def _name(value):
@@ -160,6 +163,7 @@ def import_evidence(city, rows, resolver, *, symmetric=False):
 def verify_fares(rows, resolver, matrix):
     quote = MatrixFareProvider(matrix)
     pairs, keys = set(), set()
+    matrix_evidence = {cell.evidence_id for cell in matrix.cells.values() if cell.evidence_id}
     discrepancies, matched = [], 0
     for index, raw in enumerate(rows, 1):
         try:
@@ -167,11 +171,11 @@ def verify_fares(rows, resolver, matrix):
                 raise ValueError("EXPECTED_EVIDENCE_ROW")
             row = _evidence(raw, resolver, verify=True)
             key = _key(row)
-            if key in keys:
+            if key in keys or key[:2] in pairs:
                 raise ValueError("DUPLICATE_REFERENCE_PAIR")
             keys.add(key)
             value = quote.lookup_fare(*key)
-            if value.evidence_id == row["evidence_id"]:
+            if row["evidence_id"] in matrix_evidence:
                 raise ValueError("REFERENCE_REUSES_MATRIX_EVIDENCE")
         except (ValueError, AttributeError, TypeError) as error:
             discrepancies.append(_issue(index, raw, error))
@@ -184,7 +188,7 @@ def verify_fares(rows, resolver, matrix):
                                   "expected_fen": row["fare_fen"], "actual_fen": value.fare_fen})
     return {
         "fare_version": matrix.version, "input_count": len(rows), "independent_pair_count": len(pairs),
-        "matched_count": matched, "agreement_rate": matched / len(rows) if rows else 0,
+        "matched_count": matched, "agreement_rate": matched / len(rows) if rows else None,
         "passed": len(pairs) >= 50 and not discrepancies, "discrepancies": discrepancies,
     }
 
@@ -240,7 +244,8 @@ def main():
             return int(bool(audit["unmatched_count"]) or not rows)
         matrix = FareMatrix.load(args.fare, network.city, resolver.stations)
         report = verify_fares(rows, resolver, matrix)
-        write_artifact(args.report, report)
+        write_artifact(args.report, {**report, "city": network.city, "metro_sha256": checksum(args.metro),
+                                     "fare_sha256": checksum(args.fare), "truth_sha256": checksum(args.input)})
         return 0 if report["passed"] else 1
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))

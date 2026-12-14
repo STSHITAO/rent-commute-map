@@ -177,11 +177,14 @@ class MetroProvider:
             raise ValueError("Residential access and runtime walk models differ")
         self.access = access_index
 
+    def _work_walks(self, work: Point, limit: float):
+        return distances_km(work, self.station_points) * self.walk_factor
+
     def evaluate_many(
         self, homes: Sequence[Point], work: Point, *,
         max_home_walk_minutes: float, max_commute_minutes: float, safe_pruning: bool = True,
     ) -> list[RouteResult]:
-        work_walk = distances_km(work, self.station_points) * self.walk_factor
+        work_walk = self._work_walks(work, max_commute_minutes)
         work_indices = np.flatnonzero(self.operating & (work_walk <= max_commute_minutes if safe_pruning else True))
         warnings = (
             ("WORKPLACE_WALK_OVER_15_MINUTES",)

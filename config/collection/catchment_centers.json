@@ -1,0 +1,220 @@
+{
+  "crs": "wgs84",
+  "source": "© OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright",
+  "point_rule": "OSM node or bounding box midpoint of largest outer ring by vertex count. Stations mark area centers only.",
+  "radius_km": 3,
+  "cities": {
+    "nanjing": [
+      {
+        "category": "work",
+        "name": "软件谷科创城",
+        "kind": "commercial",
+        "osm": "way/1279619930",
+        "lat": 31.939825,
+        "lng": 118.737344
+      },
+      {
+        "category": "work",
+        "name": "金融城1/2号楼",
+        "kind": "commercial",
+        "osm": "way/1076480237",
+        "lat": 31.990939,
+        "lng": 118.714522
+      },
+      {
+        "category": "work",
+        "name": "徐庄软件园研发一区",
+        "kind": "commercial",
+        "osm": "way/1367615824",
+        "lat": 32.093351,
+        "lng": 118.876759
+      },
+      {
+        "category": "work",
+        "name": "新街口",
+        "kind": "station",
+        "osm": "node/9164163247",
+        "lat": 32.043585,
+        "lng": 118.778902
+      },
+      {
+        "category": "work",
+        "name": "南京南站",
+        "kind": "station",
+        "osm": "node/9164163257",
+        "lat": 31.971211,
+        "lng": 118.79278
+      },
+      {
+        "category": "campus",
+        "name": "东南大学(九龙湖校区)",
+        "kind": "university",
+        "osm": "way/171389014",
+        "lat": 31.88915,
+        "lng": 118.815576
+      },
+      {
+        "category": "campus",
+        "name": "南京大学(仙林校区)",
+        "kind": "university",
+        "osm": "way/89910837",
+        "lat": 32.119742,
+        "lng": 118.953143
+      },
+      {
+        "category": "campus",
+        "name": "中国药科大学(江宁校区)",
+        "kind": "university",
+        "osm": "way/92626954",
+        "lat": 31.904483,
+        "lng": 118.913386
+      },
+      {
+        "category": "campus",
+        "name": "南京师范大学(仙林校区)",
+        "kind": "university",
+        "osm": "relation/9356340",
+        "lat": 32.107391,
+        "lng": 118.901924
+      },
+      {
+        "category": "campus",
+        "name": "南京大学(鼓楼校区)",
+        "kind": "university",
+        "osm": "way/88779953",
+        "lat": 32.05664,
+        "lng": 118.773613
+      },
+      {
+        "category": "campus",
+        "name": "南京理工大学",
+        "kind": "university",
+        "osm": "relation/2196059",
+        "lat": 32.031998,
+        "lng": 118.851994
+      },
+      {
+        "category": "campus",
+        "name": "东南大学(四牌楼校区)",
+        "kind": "university",
+        "osm": "relation/16272607",
+        "lat": 32.05642,
+        "lng": 118.793827
+      }
+    ],
+    "shanghai": [
+      {
+        "category": "work",
+        "name": "五角场",
+        "kind": "station",
+        "osm": "node/5306444971",
+        "lat": 31.29974,
+        "lng": 121.510069
+      },
+      {
+        "category": "work",
+        "name": "徐家汇",
+        "kind": "station",
+        "osm": "node/471013952",
+        "lat": 31.195076,
+        "lng": 121.433903
+      },
+      {
+        "category": "work",
+        "name": "陆家嘴",
+        "kind": "station",
+        "osm": "node/9381985702",
+        "lat": 31.236922,
+        "lng": 121.497919
+      },
+      {
+        "category": "work",
+        "name": "浦东软件园三期",
+        "kind": "commercial",
+        "osm": "way/89385989",
+        "lat": 31.204658,
+        "lng": 121.600038
+      },
+      {
+        "category": "work",
+        "name": "陆家嘴软件园",
+        "kind": "commercial",
+        "osm": "way/457036365",
+        "lat": 31.219068,
+        "lng": 121.527752
+      },
+      {
+        "category": "work",
+        "name": "漕河泾开发区",
+        "kind": "station",
+        "osm": "way/1350825377",
+        "lat": 31.172445,
+        "lng": 121.393055
+      },
+      {
+        "category": "campus",
+        "name": "复旦大学",
+        "kind": "university",
+        "osm": "relation/3936746",
+        "lat": 31.294116,
+        "lng": 121.497337
+      },
+      {
+        "category": "campus",
+        "name": "东华大学（松江校区）",
+        "kind": "university",
+        "osm": "way/257578765",
+        "lat": 31.057013,
+        "lng": 121.211007
+      },
+      {
+        "category": "campus",
+        "name": "上海交通大学（闵行校区）",
+        "kind": "university",
+        "osm": "way/288249651",
+        "lat": 31.027416,
+        "lng": 121.432205
+      },
+      {
+        "category": "campus",
+        "name": "华东师范大学（闵行校区）",
+        "kind": "university",
+        "osm": "way/293438840",
+        "lat": 31.03291,
+        "lng": 121.449532
+      },
+      {
+        "category": "campus",
+        "name": "上海交通大学（徐汇校区）",
+        "kind": "university",
+        "osm": "way/144183801",
+        "lat": 31.200877,
+        "lng": 121.427985
+      },
+      {
+        "category": "campus",
+        "name": "上海科技大学（张江校区）",
+        "kind": "university",
+        "osm": "relation/5390610",
+        "lat": 31.179281,
+        "lng": 121.59029
+      },
+      {
+        "category": "campus",
+        "name": "华东理工大学",
+        "kind": "university",
+        "osm": "way/70990157",
+        "lat": 31.145108,
+        "lng": 121.419433
+      },
+      {
+        "category": "campus",
+        "name": "同济大学彰武路校区",
+        "kind": "university",
+        "osm": "way/297472042",
+        "lat": 31.284364,
+        "lng": 121.509556
+      }
+    ]
+  }
+}

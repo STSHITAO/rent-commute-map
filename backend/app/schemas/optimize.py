@@ -160,7 +160,7 @@ class ResultMetadata(ContractModel):
     freshness: Freshness | None = None
     coverage: Coverage = Field(default_factory=Coverage)
     route_strategy: Literal["fastest_valid"] = "fastest_valid"
-    optimality_scope: Literal["released_verified_routes", "verified_subset"]
+    optimality_scope: Literal["released_verified_routes", "verified_subset", "demo_subset"]
     eligible_count: int = 0
     safely_excluded_count: int = 0
     evaluated_count: int = 0
@@ -183,7 +183,7 @@ class CommunityResult(ContractModel):
     independent_sample_count: int
     observed_from: date | None
     observed_to: date | None
-    confidence: Literal["qualified", "debug"]
+    confidence: Literal["qualified", "debug", "reference", "low_sample"]
 
 
 class CommuteDetail(ContractModel):
@@ -196,7 +196,7 @@ class CommuteDetail(ContractModel):
     one_way_fare: Nonnegative | None
     monthly_fare: Nonnegative | None
     estimate_status: Literal["static_estimate", "verified"]
-    fare_status: Literal["verified", "official_rule", "unknown"]
+    fare_status: Literal["verified", "official_rule", "unknown", "estimated"]
     fare_order_verified: bool
     board_station_id: str | None
     alight_station_id: str | None

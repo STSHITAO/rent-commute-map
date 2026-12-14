@@ -9,7 +9,7 @@ from itertools import chain
 import numpy as np
 
 from ..services.geo import Point, distance_matrix_km
-from .quality_gate import ListingMatches, grade_quality, verify_holdouts
+from .quality_gate import ListingMatches, grade_quality, holdout_diagnostics, verify_holdouts
 from .rent_contract import UnitPlan, local_day, parse_instant, timestamp
 
 
@@ -21,6 +21,7 @@ class PreparedUnit:
     rents: tuple[dict, ...]
     grids: tuple[dict, ...]
     stations: tuple[dict, ...]
+    diagnostics: dict
 
     @property
     def accepted(self):
@@ -128,10 +129,12 @@ def _summaries(config, grouped, network, common, metro_version):
     walks *= config.access.detour_factor * 60 / config.access.walk_speed_kmh
     covered_by_station = [[] for _ in station_list]
     grids = defaultdict(list)
+    near_metro = set()
     for index, key in enumerate(ordered):
         rows = grouped[key]
         grids[rows[0]["h3_res8"]].extend(rows)
         for column in np.flatnonzero(walks[index] <= config.access.coverage_walk_minutes):
+            near_metro.add(key)
             covered_by_station[column].extend(rows)
     qualifying_ids = {key for key, rows in grouped.items() if len(rows) >= 6}
     grid_rows = tuple({**common, "h3_cell": key, **_coarse(rows, qualifying_ids)} for key, rows in sorted(grids.items()))
@@ -139,7 +142,7 @@ def _summaries(config, grouped, network, common, metro_version):
         {**common, "metro_version": metro_version, "station_id": station.station_id, **_coarse(rows, qualifying_ids)}
         for station, rows in zip(station_list, covered_by_station, strict=True)
     )
-    return grid_rows, station_rows
+    return grid_rows, station_rows, near_metro
 
 
 def prepare_unit(store, plan: UnitPlan, network, holdouts, matches: ListingMatches, *, now: datetime, db=None,
@@ -167,7 +170,7 @@ def prepare_unit(store, plan: UnitPlan, network, holdouts, matches: ListingMatch
         "price_type": plan.price_type, "rent_version": plan.rent_version,
     }
     # Use the actual independent listing rents, including sparse communities in regional aggregates.
-    grids, stations = _summaries(config, groups, network, common, network.version)
+    grids, stations, near_metro = _summaries(config, groups, network, common, network.version)
     summaries, community_rows = [], []
     for key, rows in sorted(groups.items()):
         if len(rows) < 3:
@@ -187,6 +190,11 @@ def prepare_unit(store, plan: UnitPlan, network, holdouts, matches: ListingMatch
     checked = [row for row in holdouts if row.city == plan.city and row.key == plan.key]
     holdout_count, error, validation_sources = verify_holdouts(
         checked, store.sources, matches, identity_keys | training_identities, today, qualified,
+        plan=plan, config=config, training_sources={batch["source_id"] for batch in batches.values()},
+    )
+    diagnostics = holdout_diagnostics(
+        checked, qualified, {key: rows[0]["district"] for key, rows in groups.items()}, near_metro,
+        {(row["community_id"], row["monthly_rent"]) for row in matched},
     )
     districts = sorted(declared_districts & observed_districts)
     city_count = sum(
@@ -215,4 +223,4 @@ def prepare_unit(store, plan: UnitPlan, network, holdouts, matches: ListingMatch
         **{key: evidence[key] for key in ("window_from", "window_to", "observed_from", "observed_to",
                                          "approved_source_ids", "quality", "coverage_metro_version")},
     }
-    return PreparedUnit(manifest, evidence, tuple(community_rows), tuple(summaries), grids, stations)
+    return PreparedUnit(manifest, evidence, tuple(community_rows), tuple(summaries), grids, stations, diagnostics)

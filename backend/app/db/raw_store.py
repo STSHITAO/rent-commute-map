@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
@@ -208,7 +209,17 @@ class RawObservationStore:
                 count += 1
         return count
 
-    def import_batch(self, spec: CollectionBatch, raw_bytes: bytes, read_rows, *, now=None):
+    def import_pilot_batch(self, spec: CollectionBatch, raw_bytes: bytes, read_rows, *, now=None):
+        """Keep local list samples outside the complete-batch aggregation path."""
+        if spec.status != "partial":
+            raise ValueError("PILOT_BATCH_MUST_BE_PARTIAL")
+        now = parse_instant(now or datetime.now(timezone.utc))
+        city = self.cities[spec.city]
+        self.sources.require_local(spec.source_id, local_day(now, city))
+        self.sources.require_local(spec.source_id, local_day(spec.started_at, city))
+        return self.import_batch(spec, raw_bytes, read_rows, now=now, _pilot=True)
+
+    def import_batch(self, spec: CollectionBatch, raw_bytes: bytes, read_rows, *, now=None, _pilot=False):
         """Persist a complete input or retry an append-only partial input in one transaction."""
         now = parse_instant(now or datetime.now(timezone.utc))
         if spec.started_at > now or (spec.finished_at and spec.finished_at > now):
@@ -243,12 +254,12 @@ class RawObservationStore:
             if spec.status != "rejected":
                 catalog = _Catalog(db, spec.city, config.rent_collection.catalog_match_max_m)
                 for row in read_rows(raw_bytes):
-                    matched = self._ingest(db, spec, row, catalog, config, source.default_coord_type, now)
+                    matched = self._ingest(db, spec, row, catalog, config, source.default_coord_type, now, pilot=_pilot)
                     stats["matched" if matched else "unmatched"] += 1
             return stats
 
     @staticmethod
-    def _ingest(db, spec, row, catalog, config, default_coord_type, now):
+    def _ingest(db, spec, row, catalog, config, default_coord_type, now, *, pilot=False):
         if row.get("city", spec.city) != spec.city or row.get("source_id", spec.source_id) != spec.source_id:
             raise ValueError("OBSERVATION_BATCH_IDENTITY_MISMATCH")
         listing = _identifier(row.get("source_listing_id"))
@@ -298,6 +309,13 @@ class RawObservationStore:
             "listing_status": status, "data_tier": tier, "possible_scopes": possible or [scope.model_dump() for scope in spec.declared_scopes],
             "point": {"lat": point.lat, "lng": point.lng} if point is not None and not outside else None,
         }
+        # A normalized public name is needed to resolve pending local rows after a later catalog import.
+        if pilot:
+            for field in ("community_name", "district"):
+                label = row.get(field)
+                if (isinstance(label, str) and re.fullmatch(r"[\w·()（）\- ]{1,128}", label)
+                        and not re.search(r"\d{7}|联系|微信|电话", re.sub(r"\W|_", "", label))):
+                    payload[field] = label
         previous = db.execute("SELECT normalized_payload_json, reason_code, status FROM unmatched_observations WHERE unmatched_id=?", (key,)).fetchone()
         if previous:
             original = json.loads(previous["normalized_payload_json"])
@@ -386,27 +404,69 @@ def _is_append(raw_bytes, original_digest):
     return False
 
 
+_SECTION = re.compile(r"(?:第?[〇零一二三四五六七八九十百0-9]+期|[东西南北中a-z]区)")
+
+
+def _sections(name):
+    return _SECTION.findall(normalize_name(name))
+
+
 class _Catalog:
+    """Pending names constrain uniqueness. Suggestions never enter statistics."""
+
     def __init__(self, db, city, max_m):
-        by_id, by_name = {}, defaultdict(dict)
-        for row in db.execute("SELECT * FROM community_catalog WHERE city=? AND verification_status='verified'", (city,)):
-            by_id[row["community_id"]] = row
+        self.by_id, self.by_name, self.by_base = {}, defaultdict(dict), defaultdict(dict)
+        self.max_m = max_m
+        for row in db.execute("SELECT * FROM community_catalog WHERE city=? AND verification_status!='rejected'", (city,)):
+            key = row["community_id"]
+            self.by_id[key] = row
             for name in (row["name"], *json.loads(row["aliases_json"])):
-                by_name[row["district"], normalize_name(name)][row["community_id"]] = row
-        self.by_id, self.by_name, self.max_m = by_id, by_name, max_m
+                if _sections(name) != _sections(row["name"]):
+                    continue
+                norm = normalize_name(name)
+                self.by_name[row["district"], norm][key] = row
+                self.by_base[row["district"], _SECTION.sub("", norm)][key] = row
+
+    def _near(self, place, point):
+        return point is None or distance_km(
+            point, Point(lat=place["lat"], lng=place["lng"]),
+        ) * 1000 <= self.max_m
+
+    def classify(self, row, point):
+        identity = row.get("community_id")
+        district, name = row.get("district"), row.get("community_name")
+        name = normalize_name(name) if isinstance(name, str) else ""
+        if not isinstance(district, str):
+            district = ""
+        exact = self.by_name.get((district, name), {})
+        def compatible(place):
+            return (not row.get("subdistrict") or not place["subdistrict"]
+                    or row["subdistrict"] == place["subdistrict"])
+        if identity:
+            place = self.by_id.get(identity) if isinstance(identity, str) else None
+            if (place and place["verification_status"] == "verified"
+                    and compatible(place) and (not district or district == place["district"])
+                    and (not name or identity in self.by_name.get((place["district"], name), {}))
+                    and self._near(place, point)):
+                return "L2", (identity,)
+            return "L4", ()
+        nearby = [key for key, place in exact.items() if compatible(place) and self._near(place, point)]
+        if len(nearby) == 1 and exact[nearby[0]]["verification_status"] == "verified":
+            key = nearby[0]
+            primary = normalize_name(exact[key]["name"]) == name
+            return ("L1" if primary and len(exact) == 1 else "L2"), (key,)
+        if not exact and name and point:
+            # Only suggest the same development with compatible phase and locality.
+            candidates = self.by_base.get((district, _SECTION.sub("", name)), {})
+            possible = tuple(sorted(
+                key for key, place in candidates.items() if self._near(place, point)
+                and (not row.get("subdistrict") or row["subdistrict"] == place["subdistrict"])
+                and (not _sections(name) or not _sections(place["name"]) or _sections(name) == _sections(place["name"]))
+            ))
+            if possible:
+                return "L3", possible
+        return "L4", tuple(sorted(nearby))
 
     def match(self, row, point):
-        identity = row.get("community_id")
-        if identity:
-            location = self.by_id.get(identity) if isinstance(identity, str) else None
-            options = [location] if location is not None else []
-        else:
-            name, district = row.get("community_name"), row.get("district")
-            options = list(self.by_name.get((district, normalize_name(name)), {}).values()) if (
-                isinstance(name, str) and isinstance(district, str)
-            ) else []
-        if point is not None:
-            options = [
-                place for place in options if distance_km(point, Point(lat=place["lat"], lng=place["lng"])) * 1000 <= self.max_m
-            ]
-        return options[0] if len(options) == 1 else None
+        level, keys = self.classify(row, point)
+        return self.by_id[keys[0]] if level in {"L1", "L2"} else None

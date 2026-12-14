@@ -1,0 +1,66 @@
+city: nanjing
+district: 鼓楼区
+prior_districts: [下关区]
+zones: [大桥南路]
+external_family: njzl
+baseline: gulou/nj-gulou-20261212
+inputs: [gulou/multi-dec12/pages]
+catalogs:
+  - {path: catalog/osm_district_pending.json, source: osm, license: ODbL-1.0, url: "https://www.openstreetmap.org/copyright"}
+  - {path: gulou/nj-gulou-20261212/osm_extra.json, source: osm_extra, license: ODbL-1.0, url: "https://www.openstreetmap.org/copyright"}
+  - {path: gulou/coords/gulou.json, source: lj2019, license: "历史目录，仅本机核对，生产许可未核", url: "https://github.com/shuijingoj/LianJiaCommunityData/tree/e4313253a189f6d4f708ebb784572f9773178f68/community_data_2019.02/nj"}
+  - {path: multi/geo/all_points.json, source: extra, optional: true}
+aliases: gulou/coords/reviewed_aliases.json
+additional_aliases: [multi/reviewed.json, multi/geo/aliases.json]
+# Mixed-use projects require dwelling-level evidence before treating them as ordinary housing.
+mixed_use: [君临国际, 中商万豪, 丽晶国际, 中海凯旋门, 中环国际, 华贸国际, 苏宁环球大厦]
+district_review: [西祠胡同]
+# 市平台公开列表与住房租赁行业协会成员名单。只用于识别发布机构。
+# https://njzl.njfcj.gov.cn/company/rentgroup/
+market_issuers:
+  链家: 南京链家房地产经纪有限公司
+  我爱我家: 南京我爱我家房屋租赁置换有限公司
+  贝壳租房: 南京久伴房屋租赁有限公司
+  相寓: 南京理房通物业管理有限公司
+  自如: 南京自如房屋租赁有限公司
+  自如寓: 江苏贝客邦生活服务有限公司
+market_reports:
+  anjuke: https://nj.zu.anjuke.com/zujin/guloua/
+  wuba: https://nj.zf.58.com/zujin/gulouqu/
+market_areas: [龙江, 三牌楼, 热河南路, 凤凰西街, 建宁路, 金陵小区, 华侨路, 挹江门, 五塘广场, 定淮门, 小市, 福建路, 宁海路, 水佐岗, 许府巷, 江东, 中央门]
+sources:
+  njzl:
+    adapter: core:municipal
+    interval_seconds: 7
+    first: https://njzl.njfcj.gov.cn/rent/houselist/r-1_d-4_h-{rooms}_ru-1
+    next: https://njzl.njfcj.gov.cn/rent/houselist/r-1_d-4_h-{rooms}_ru-1_p-{page}
+    params: {district_index: 4}
+    product: residential
+  fang:
+    adapter: core:fang
+    first: https://zu.fang.com/nj/house-a0265/g2{rooms}-n31/
+    next: https://zu.fang.com/nj/house-a0265/g2{rooms}-i3{page}-n31/
+    params: {city_code: nj, area_code: a0265}
+    product: housing_candidate
+  house365:
+    adapter: local:house365
+    first: https://nj.rent.house365.com/district_rent/d1-h{rooms}-r1-x1.html
+    next: https://nj.rent.house365.com/district_rent/d1-h{rooms}-p{page}-r1-x1.html
+    product: residential
+  meethome:
+    adapter: brand:meethome
+    first: https://nj.meethome.com/newHouse/type1
+    rooms: [null]
+    params: {city_code: nj}
+    product: managed
+    product_override: managed
+  haofang:
+    adapter: local:haofang
+    first: https://sharem.haofang.net/nj/zufang/gulou-d1-e{rooms}.html
+    product: unknown
+  njshjf:
+    adapter: local:njshjf
+    first: https://www.njshjf.com/house/chuzhu_20_{page}_1_-1_-1_-1_-1_-1_{code}_-1_1_-1_-1_-1_-1_-1_0_-1.html
+    next: https://www.njshjf.com/house/chuzhu_20_{page}_1_-1_-1_-1_-1_-1_{code}_-1_1_-1_-1_-1_-1_-1_0_-1.html
+    codes: {1: 39, 2: 40}
+    product: unknown

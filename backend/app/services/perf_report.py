@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 TARGETS_MS = {"couple": 1500, "static_hit": 300, "heatmap": 1000}
 WORKLOADS = ("single", "couple", "static_hit", "heatmap")
+EXTENDED = ("no_feasible", "places", "community", "route")
+OPTIMIZATIONS = {"single", "couple", "no_feasible"}
 ROUTE_COUNTS = (
     "eligible_count", "safely_excluded_count", "evaluated_count", "routing_failed_count",
     "unreachable_count", "feasible_count", "unverified_direct_walk_count", "fare_complete_count",
@@ -58,7 +60,8 @@ class Machine(ReportModel):
 
 
 class Measurement(ReportModel):
-    workload: Literal["single", "couple", "static_hit", "heatmap"]
+    workload: Literal["single", "couple", "static_hit", "heatmap", "no_feasible", "places", "community", "route"]
+    process_cpu_percent: float | None = Field(default=None, ge=0)
     concurrency: int = Field(gt=0)
     samples: int = Field(gt=0)
     p50_ms: float = Field(ge=0)
@@ -82,6 +85,7 @@ class PerformanceReport(ReportModel):
     matrix_stations: int = Field(gt=0)
     matrix_states: int = Field(gt=0)
     peak_rss_mb: float = Field(gt=0)
+    distinct_detail_routes: int | None = Field(default=None, ge=1)
     query_seed: int
     measurements: list[Measurement] = Field(min_length=1)
 
@@ -98,7 +102,7 @@ def _demo_marker(value):
     return isinstance(value, (list, tuple)) and any(_demo_marker(item) for item in value)
 
 
-def validate_report(document, *, expected_release=None):
+def validate_report(document, *, expected_release=None, candidate=False):
     """Return machine-readable reasons, including when a valid diagnostic run cannot qualify."""
     errors = []
     if _demo_marker(document):
@@ -114,9 +118,9 @@ def validate_report(document, *, expected_release=None):
     ):
         errors.append("INVALID_RELEASE_DATES")
     if (
-        release.fixture or not release.release_guard_passed or not release.publication_verified
+        release.fixture or not release.release_guard_passed or release.publication_verified == candidate
         or not release.unit_accepted or not release.publicly_open
-        or release.freshness == "stale" or release.coverage_metro_version != release.metro_version
+        or release.freshness == "stale" or (not candidate and release.coverage_metro_version != release.metro_version)
         or release.covered_stations > release.eligible_stations or release.eligible_stations > report.matrix_stations
         or report.matrix_states < report.matrix_stations
         or any(not value.strip() for value in release.approved_source_ids)
@@ -135,6 +139,9 @@ def validate_report(document, *, expected_release=None):
             or any(not value.strip() for value in report.dependencies.values())):
         errors.append("MISSING_DEPENDENCY_VERSIONS")
     groups = set()
+    extended = candidate or any(row.workload in EXTENDED for row in report.measurements)
+    if extended and not report.distinct_detail_routes:
+        errors.append("NO_DETAIL_ROUTES")
     for row in report.measurements:
         key = row.workload, row.concurrency
         label = f"{row.workload}@{row.concurrency}"
@@ -146,7 +153,14 @@ def validate_report(document, *, expected_release=None):
         if not row.p50_ms <= row.p95_ms <= row.p99_ms:
             errors.append(f"INVALID_PERCENTILES:{label}")
         counts = row.status_counts
-        allowed = {"OK", "NO_FEASIBLE"} if row.workload in {"single", "couple"} else {"HTTP_200"}
+        allowed = {"OK", "NO_FEASIBLE"} if row.workload in OPTIMIZATIONS else {"HTTP_200"}
+        if candidate and row.workload in {"single", "couple"} and (
+                not counts.get("OK") or row.routing_counts.get("feasible_count", 0) <= 0):
+            errors.append(f"NO_SUCCESSFUL_OPTIMIZATION:{label}")
+        if row.workload == "no_feasible":
+            allowed = {"NO_FEASIBLE"}
+        if extended and row.process_cpu_percent is None:
+            errors.append(f"MISSING_CPU_USAGE:{label}")
         if any(value < 0 for value in counts.values()) or sum(counts.values()) != row.samples:
             errors.append(f"INVALID_STATUS_COUNTS:{label}")
         if set(counts) - allowed or any(row.failure_counts.values()):
@@ -155,7 +169,7 @@ def validate_report(document, *, expected_release=None):
             errors.append(f"STATIC_CACHE_MISS:{label}")
         if row.workload != "static_hit" and row.cache_hits:
             errors.append(f"UNEXPECTED_RESPONSE_CACHE:{label}")
-        if row.workload in {"single", "couple"}:
+        if row.workload in OPTIMIZATIONS:
             routing = row.routing_counts
             if (
                 set(routing) != set(ROUTE_COUNTS) or any(value < 0 for value in routing.values())
@@ -167,11 +181,12 @@ def validate_report(document, *, expected_release=None):
         if row.workload in TARGETS_MS and row.p95_ms > TARGETS_MS[row.workload]:
             errors.append(f"P95_EXCEEDS_TARGET:{label}")
     levels = {level for _, level in groups} | {1, 5}
-    if groups != {(kind, level) for kind in WORKLOADS for level in levels}:
+    required = WORKLOADS + EXTENDED if extended else WORKLOADS
+    if groups != {(kind, level) for kind in required for level in levels}:
         errors.append("MISSING_WORKLOAD_OR_CONCURRENCY")
     return errors
 
 
-def verify_report_file(path: Path, *, expected_release=None):
+def verify_report_file(path: Path, *, expected_release=None, candidate=False):
     with path.open(encoding="utf-8-sig") as source:
-        return validate_report(json.load(source), expected_release=expected_release)
+        return validate_report(json.load(source), expected_release=expected_release, candidate=candidate)

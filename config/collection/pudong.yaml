@@ -1,0 +1,21 @@
+city: shanghai
+district: 浦东新区
+external_family: shzfzl
+catalogs:
+  - path: multi/audit/sh_points.json
+    source: lj2019
+    license: 历史目录，仅本机核对，未核准生产或再分发
+    url: https://github.com/shuijingoj/LianJiaCommunityData/tree/e4313253a189f6d4f708ebb784572f9773178f68/community_data_2019.02/sh
+sources:
+  shzfzl:
+    adapter: government:shanghai
+    method: POST
+    first: https://zfzl.fgj.sh.gov.cn/HouseInfo/getHouseInfo
+    next: https://zfzl.fgj.sh.gov.cn/HouseInfo/getHouseInfo
+    product: housing_candidate
+  fang:
+    adapter: core:fang
+    first: https://zu.fang.com/sh/house-a025/g2{rooms}-n31/
+    next: https://zu.fang.com/sh/house-a025/g2{rooms}-i3{page}-n31/
+    params: {city_code: sh, area_code: a025}
+    product: housing_candidate

@@ -1,1 +1,1 @@
-case_id,source_id,home_lat,home_lng,workplace_lat,workplace_lng,observed_minutes
+case_id,source_id,home_lat,home_lng,workplace_lat,workplace_lng,observed_minutes,observed_at,evidence_id,area,distance_band,transfers,lines,home_walk_band,work_walk_band,time_condition

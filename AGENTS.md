@@ -3,7 +3,7 @@
 ## 1. 规范来源与范围
 
 - [PRD V1.3 冻结版](docs/PRD.md)是需求依据，[TECH_SPEC](docs/TECH_SPEC.md)冻结 WP1–WP4 的实现边界。遇到冲突先按 PRD 核对，涉及产品口径的变更须显式评审。
-- 当前执行 **WP0**，限于审计、契约、开发规范及依赖基线。后续工作包须经确认再启动。南京是首发验收城市，上海是双城配置验证样本及第二阶段城市。生产范围以城市、户型和数据口径各自通过发布验收为准。
+- 当前为 **WP4B 双城本地 Demo**，见[进度](docs/PROGRESS.md)与[接口说明](docs/CITY_DEMO.md)。本机研究数据未通过生产联合验收。所有生产变更须遵循[隔离准备、审查和发布](docs/reports/wp4b/WP4B_5_RELEASE_ACCEPTANCE_REPORT.md)，回滚复核证据。先审来源用途，未授权不采，禁绕过限制。真实双轮跨日同窗，缺席不改挂牌状态。单区及未完整切片不得发布。未经真实联合验收不切换生产。南京是首发验收城市，上海是双城配置验证样本及第二阶段城市。生产范围以城市、户型和数据口径各自通过发布验收为准。
 - MVP 生产通勤仅开放地铁与步行接驳，含已核验的短距离直接步行特例。生产就绪和默认自动测试不依赖 Docker 或常驻 Valhalla。保留本地 Valhalla 适配器供 V1.1 道路模式使用。小程序、支付权益与广告遵循独立工作包和关卡，禁止提前实施。禁止 24 小时线上采集。
 
 ## 2. 架构与算法红线
@@ -25,6 +25,6 @@
 
 ## 4. 环境与验证
 
-- 使用本项目独立 Python 3.11+ 环境，例如仓库 `.venv` 或 Conda `rent-map`。从 `backend/requirements.txt` 安装依赖，禁止污染或变更共享环境。Windows 使用项目解释器绝对路径或 `conda run --no-capture-output -n rent-map ...`。
+- WP4B 固定在仓库根目录以 conda run --no-capture-output -n pytorch-gpu ... 运行 Python 与测试。禁止新建环境或擅改共享依赖。声明基线仍为 Python 3.11+ 和 backend/requirements.txt，任何偏差须在报告中标明。
 - 技术栈为 FastAPI、Pydantic v2、Uvicorn、NumPy、H3 v4、标准库 `sqlite3`、PyYAML 与 pytest。离线构图可用 pyosmium。运行、测试和构建不依赖未跟踪的 `refs/`。
 - 每项变更须附确定性 pytest 验证，等价行为须保留独立穷举对照。默认套件离线运行，不调用实时房源站点或本地 Docker 服务。道路集成冒烟须显式选入。真实数据、精度与性能验收另按 [PRD 第 14 节](docs/PRD.md#14-mvp-验收标准南京首发)留证。

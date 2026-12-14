@@ -20,6 +20,7 @@ from ..engine.metro_provider import MetroNetwork, ResidentialAccessIndex
 from ..engine.optimizer import CandidateCommunity
 from ..schemas.optimize import Coverage, Freshness, PriceType, RentalType
 from ..services.geo import Point
+from .rent_contract import parse_instant
 from .release_files import checksum, release_id_valid, safe_artifact
 from .release_schema import open_readonly, verify_aggregate_schema
 
@@ -323,7 +324,7 @@ def _read_unit(row: dict) -> RentUnit:
     quality = row["quality"]
     observed_from = date.fromisoformat(row["observed_from"])
     observed_to = date.fromisoformat(row["observed_to"])
-    published_at = datetime.fromisoformat(row["published_at"])
+    published_at = parse_instant(row["published_at"])
     sources = _approved_sources(row["approved_source_ids"])
     if observed_from > observed_to or published_at.utcoffset() is None:
         raise ValueError("Invalid dates or sources in rent release unit")

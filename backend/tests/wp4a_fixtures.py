@@ -1,6 +1,8 @@
 """Tiny local OSM and disposable release data for WP4a tests."""
 
 import sys
+
+import pytest
 from datetime import datetime
 
 from backend.app.db.quality_gate import ListingMatches
@@ -8,7 +10,7 @@ from backend.app.db.release_files import atomic_json
 from backend.app.db.release_publisher import ReleasePublisher
 from backend.scripts.build_fare_matrix import build_fares
 from backend.scripts.build_metro_graph import read_json
-from backend.tests.wp1_fixtures import CITY, NOW, fill_unit, holdouts, plan
+from backend.tests.wp1_fixtures import CITY, NOW, fill_unit, holdouts, plan, supply_fixture_review
 from backend.tests.wp2_fixtures import point
 
 
@@ -67,10 +69,12 @@ def release_with_fares(tmp_path, raw_store, transport):
     ))
     fill_unit(raw_store, "complete", "2br")
     publisher = ReleasePublisher(tmp_path, raw_store.cities, raw_store.sources)
-    assert publisher.publish(
-        "case-fixture", store=raw_store, plans=[plan("complete")], holdouts=holdouts(), matches=ListingMatches(),
-        traffic=traffic, traffic_dir=directory, algorithm_version="wp4a", now=NOW,
-    )["published"]
+    with pytest.MonkeyPatch.context() as patch:
+        supply_fixture_review(patch)
+        assert publisher.publish(
+            "case-fixture", store=raw_store, plans=[plan("complete")], holdouts=holdouts(), matches=ListingMatches(),
+            traffic=traffic, traffic_dir=directory, algorithm_version="wp4a", now=NOW,
+        )["published"]
     return publisher
 
 

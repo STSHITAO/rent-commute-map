@@ -1,0 +1,173 @@
+{
+  "extracts": [
+    "data/valhalla/jiangsu-latest.osm.pbf",
+    "data/valhalla/shanghai-latest.osm.pbf",
+    "data/local/wp4b/transport/anhui-261209.osm.pbf"
+  ],
+  "cities": {
+    "nanjing": {
+      "poi_extract": "data/valhalla/jiangsu-latest.osm.pbf",
+      "exclude_transfers": [],
+      "exclude_patterns": [
+        "19572431",
+        "19574135",
+        "9584574",
+        "9584575"
+      ],
+      "long_transfers": [
+        "南京站"
+      ],
+      "aliases": {
+        "南京大学(仙林校区)": [
+          "南大仙林",
+          "南京大学仙林校区"
+        ],
+        "东南大学(九龙湖校区)": [
+          "东大九龙湖",
+          "东南大学九龙湖校区"
+        ],
+        "南京大学(鼓楼校区)": [
+          "南大鼓楼",
+          "南京大学鼓楼校区"
+        ],
+        "软件谷科创城": [
+          "软件谷",
+          "中国南京软件谷"
+        ],
+        "元通": [
+          "元通华夏银行"
+        ]
+      },
+      "line_time_samples": {
+        "1": {
+          "source": "https://nj.bendibao.com/ditie/xl_4.shtml",
+          "runs": [
+            [
+              "八卦洲大桥南",
+              "南京站",
+              15
+            ],
+            [
+              "南京南站",
+              "南京交院",
+              25
+            ]
+          ]
+        },
+        "2": {
+          "source": "https://nj.bendibao.com/ditie/xl_5.shtml",
+          "runs": [
+            [
+              "鱼嘴",
+              "元通",
+              16
+            ],
+            [
+              "仙林中心",
+              "南大仙林校区",
+              5
+            ]
+          ]
+        }
+      }
+    },
+    "shanghai": {
+      "poi_extract": "data/valhalla/shanghai-latest.osm.pbf",
+      "exclude_transfers": [
+        "浦电路",
+        "浦东南路",
+        "国家会展中心",
+        "长清路",
+        "虹桥2号航站楼",
+        "南京西路",
+        "娄山关路"
+      ],
+      "exclude_patterns": [
+        "10241348",
+        "10241349",
+        "13618691",
+        "13618692"
+      ],
+      "split_lines": {
+        "上海火车站": [
+          "1"
+        ]
+      },
+      "long_transfers": [
+        "龙阳路",
+        "陆家嘴",
+        "静安寺",
+        "曹杨路",
+        "上海南站",
+        "桂林路",
+        "顾村公园",
+        "华夏中路",
+        "陕西南路",
+        "徐家汇",
+        "镇坪路",
+        "宜山路"
+      ],
+      "station_names": {
+        "虹橋2號航站樓": "虹桥2号航站楼"
+      },
+      "aliases": {
+        "上海交通大学（闵行校区）": [
+          "交大闵行",
+          "上海交大闵行",
+          "上海交通大学闵行校区"
+        ],
+        "复旦大学": [
+          "复旦",
+          "复旦邯郸"
+        ],
+        "上海科技大学（张江校区）": [
+          "上科大",
+          "上海科技大学张江校区"
+        ],
+        "上海交通大学（徐汇校区）": [
+          "交大徐汇",
+          "上海交大徐汇"
+        ],
+        "浦东软件园三期": [
+          "浦东软件园",
+          "张江软件园"
+        ]
+      },
+      "line_time_samples": {
+        "1": {
+          "source": "https://m.gzhphb.com/cx/dt_135.html",
+          "runs": [
+            [
+              "上海火车站",
+              "友谊西路",
+              27
+            ],
+            [
+              "上海南站",
+              "徐家汇",
+              8
+            ]
+          ]
+        },
+        "2": {
+          "source": "https://www.gzhphb.com/cx/dt_137.html",
+          "runs": [
+            [
+              "淞虹路",
+              "静安寺",
+              15
+            ],
+            [
+              "龙阳路",
+              "广兰路",
+              10
+            ]
+          ]
+        }
+      }
+    }
+  },
+  "transfer_walk_min": 2.5,
+  "max_snap_m": 180,
+  "rents_dir": "data/local/wp4b/multi/wide-1214"
+}

@@ -10,11 +10,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..engine.metro_provider import MetroNetwork
+from . import production_preflight as preflight
 from .release_files import atomic_json, checksum, file_descriptor, locked_file, release_id_valid, safe_artifact
 from .release_guards import KINDS, TRAFFIC_FIELDS, validate_release
 from .release_schema import PRODUCTION_DDL, open_readonly
 from .rent_aggregation import prepare_unit
-from .rent_contract import parse_instant, timestamp
+from .rent_contract import local_day, parse_instant, timestamp
 
 
 def _read_json(path):
@@ -78,7 +79,7 @@ def _prepare_units(db, store, plans, networks, holdouts, matches, now):
 
 def assess(store, plans, networks, holdouts, matches, *, now):
     with store.read() as db:
-        return [unit.evidence for unit in _prepare_units(db, store, plans, networks, holdouts, matches, now)]
+        return [{**unit.evidence, "diagnostics": unit.diagnostics} for unit in _prepare_units(db, store, plans, networks, holdouts, matches, now)]
 
 
 def _write_rent_db(path, previous_path, replacements):
@@ -157,7 +158,10 @@ class ReleasePublisher:
                 raise ValueError("RELEASE_STORAGE_MUST_NOT_BE_A_SYMLINK")
             directory.mkdir(exist_ok=True)
 
-    def _history(self, release_id, now):
+    def _ledger(self, release_id):
+        return safe_artifact(self.receipts, release_id + ".preflight")
+
+    def _history(self, release_id, now, *, rollback=False):
         if not release_id_valid(release_id):
             raise ValueError("INVALID_RELEASE_ID")
         directory = safe_artifact(self.releases, release_id)
@@ -167,6 +171,13 @@ class ReleasePublisher:
         if receipt != {"release_id": release_id, "manifest_sha256": digest}:
             raise ValueError("HISTORICAL_RELEASE_MANIFEST_CHECKSUM_MISMATCH")
         manifest = validate_release(directory, release_id, self.cities, self.sources, now)
+        ledger = _read_json(self._ledger(release_id))
+        if ledger["binding"]["manifest_sha256"] != digest:
+            raise ValueError("PREFLIGHT_HISTORY_MISMATCH")
+        if rollback:
+            bound = preflight.binding(self, directory, manifest, {}, ledger["binding"])
+            if preflight.verify(self, directory, manifest, bound) != ledger:
+                raise ValueError("PREFLIGHT_HISTORY_MISMATCH")
         return directory, manifest, receipt
 
     def _verify_new_rent_versions(self, replacements):
@@ -196,13 +207,13 @@ class ReleasePublisher:
         self._layout()
         with locked_file(self.root / ".release-publish.lock"):
             now = parse_instant(now or datetime.now(timezone.utc))
-            _, _, receipt = self._history(release_id, now)
+            _, _, receipt = self._history(release_id, now, rollback=True)
             atomic_json(self.pointer, receipt)
             return receipt
 
     def publish(
         self, release_id, *, store=None, plans=(), holdouts=(), matches=None, traffic=None, traffic_dir=None,
-        algorithm_version=None, now=None,
+        algorithm_version=None, now=None, prepare_only=False,
     ):
         self._layout()
         if not release_id_valid(release_id):
@@ -219,6 +230,14 @@ class ReleasePublisher:
             if target.exists() or receipt_path.exists():
                 raise ValueError("RELEASE_ID_ALREADY_EXISTS")
             old_dir, old = self._active(now)
+            previous = _read_json(self._ledger(old["release_id"]))["binding"] if old_dir else None
+            private = preflight.candidate_root(self.root, release_id)
+            prior_build = safe_artifact(private, f"releases/{release_id}/release_manifest.json")
+            assembled = now
+            if prior_build.exists() and not prepare_only:
+                assembled = parse_instant(_read_json(prior_build)["assembled_at"])
+                if assembled > now:
+                    raise ValueError("PREFLIGHT_FUTURE_CANDIDATE")
             version = algorithm_version if algorithm_version is not None else old["algorithm_version"]
             if not isinstance(version, str) or not version.strip():
                 raise ValueError("ALGORITHM_VERSION_REQUIRED")
@@ -229,9 +248,11 @@ class ReleasePublisher:
                     city: MetroNetwork.load(safe_artifact(staged, transport[city]["metro_path"]))
                     for city in sorted({plan.city for plan in plans})
                 }
+                incoming = {}
                 if plans:
                     with store.read() as db:
-                        prepared = _prepare_units(db, store, plans, networks, holdouts, matches, now)
+                        prepared = _prepare_units(db, store, plans, networks, holdouts, matches, assembled)
+                        incoming = preflight.inputs(db, plans, holdouts, matches, store)
                 else:
                     prepared = []
                 accepted = [unit for unit in prepared if unit.accepted]
@@ -240,11 +261,14 @@ class ReleasePublisher:
                     return {"published": False, "release_id": None, "reports": reports}
                 if not accepted and old_dir is None and plans:
                     return {"published": False, "release_id": None, "reports": reports}
+                if any(local_day(assembled, self.cities[u.manifest["city"]]) !=
+                       local_day(now, self.cities[u.manifest["city"]]) for u in accepted):
+                    raise ValueError("PREFLIGHT_PREPARE_AGAIN_ON_PUBLICATION_DAY")
                 self._verify_new_rent_versions(accepted)
                 units = _unit_manifests(staged, old_dir, old["rent_units"], accepted)
                 _write_rent_db(staged / "rent_map.db", old_dir / "rent_map.db" if old_dir else None, accepted)
                 manifest = {
-                    "schema_version": 1, "release_id": release_id, "assembled_at": timestamp(now),
+                    "schema_version": 1, "release_id": release_id, "assembled_at": timestamp(assembled),
                     "algorithm_version": version, "rent_units": units, "traffic": transport,
                     "artifacts": {
                         file.relative_to(staged).as_posix(): file_descriptor(file)
@@ -254,8 +278,23 @@ class ReleasePublisher:
                 manifest_path = staged / "release_manifest.json"
                 atomic_json(manifest_path, manifest)
                 validate_release(staged, release_id, self.cities, self.sources, now)
+                replacements = {preflight.unit_name(u.manifest): incoming[preflight.unit_name(u.manifest)]
+                                for u in accepted}
+                bound = preflight.binding(self, staged, manifest, replacements, previous)
+                if prepare_only:
+                    if private.exists():
+                        raise ValueError("PREFLIGHT_CANDIDATE_ALREADY_EXISTS")
+                    prior_build.parent.parent.mkdir(parents=True)
+                    os.replace(staged, prior_build.parent)
+                    atomic_json(private / "binding.json", bound)
+                    return {"published": False, "prepared": True, "release_id": release_id,
+                            "binding_sha256": preflight.digest(bound), "reports": reports}
+                if prior_build.exists() and checksum(prior_build) != bound["manifest_sha256"]:
+                    raise ValueError("PREFLIGHT_REBUILD_MISMATCH")
+                ledger = preflight.verify(self, staged, manifest, bound)
                 receipt = {"release_id": release_id, "manifest_sha256": checksum(manifest_path)}
                 os.replace(staged, target)
+                atomic_json(self._ledger(release_id), ledger)
                 atomic_json(receipt_path, receipt)
                 atomic_json(self.pointer, receipt)
             return {"published": True, "release_id": release_id, "reports": reports}

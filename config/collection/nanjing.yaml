@@ -1,0 +1,13 @@
+# Proposal only. The source registry must explicitly allow local observation.
+city: nanjing
+source_id: lianjia
+adapter: lianjia_html
+campaign_id: nj-gulou-2026q4-pilot
+window_from: '2026-12-15'  # first observation date in the city
+window_to: '2026-12-22'    # second observation date
+slice_id: gulou-entire
+district: 鼓楼区
+district_aliases: [鼓楼]
+layouts: [1br, 2br]
+rental_type: entire
+price_type: listing

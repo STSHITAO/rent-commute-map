@@ -1,0 +1,3 @@
+# Optional local demo routing (sparse shortest paths and nearest public walk nodes).
+-r requirements.txt
+scipy>=1.10,<2

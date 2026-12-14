@@ -24,13 +24,22 @@ class SourceRecord(BaseModel):
 
     source_id: SourceId
     provider: Text
+    source_family: SourceId | None = None
     acquisition_url: Annotated[str, Field(pattern=r"^https://[^\s]+$")] | None
     license_or_authorization: Text
     approval_status: Literal["approved", "pending", "rejected"]
     verified_on: date | None
     allowed_purposes: list[Purpose]
     attribution: Text | None
-    default_coord_type: CoordType
+    default_coord_type: CoordType | None
+
+    @property
+    def family(self):
+        if self.source_id in {"lianjia", "beike", "ke"}:
+            return "beike"
+        if self.source_id in {"anjuke", "58", "wuba", "ganji", "city58"}:
+            return "group58"
+        return self.source_family or self.source_id
 
     @field_validator("verified_on", mode="before")
     @classmethod
@@ -79,6 +88,14 @@ class SourceRegistry(Mapping[str, SourceRecord]):
     def load(cls, path: Path = DEFAULT_SOURCE_REGISTRY):
         data = yaml.load(path.read_text(encoding="utf-8-sig"), Loader=_UniqueLoader)
         return cls(_RegistryDocument.model_validate(data).sources)
+
+    def require_local(self, source_id: str, on_date: date) -> SourceRecord:
+        """Registered public lists may be sampled locally without qualifying for release."""
+        row = self.get(source_id)
+        if (row and row.approval_status == "pending" and row.acquisition_url
+                and row.allowed_purposes == ["local_observation"] and row.source_id != "benchmark_seed"):
+            return row
+        return self.require(source_id, "local_observation", on_date)
 
     def require(self, source_id: str, purpose: Purpose, on_date: date) -> SourceRecord:
         row = self.get(source_id)

@@ -150,7 +150,7 @@ def test_lianjia_html_and_captcha_resume_using_local_fixtures(tmp_path):
     with httpx.Client(transport=httpx.MockTransport(transport)) as client:
         collector = LianjiaCollector(
             "shanghai", "pudong", "2026-12", load_catalog(catalog_path), client, delay=(0, 0),
-            clock=lambda: datetime.fromisoformat("2026-12-03T04:00:00Z"),
+            clock=lambda: datetime.fromisoformat("2026-12-03T04:00:00+00:00"),
         )
         state = collector.run(output, 5)
         assert state["next_page"] == 2 and "paused" in state

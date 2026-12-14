@@ -1,0 +1,45 @@
+# Local list research. Shared prices never enter whole-unit estimators.
+cities:
+  nanjing:
+    base: config/collection/nanjing_city.yaml
+    districts: [江宁区, 雨花台区, 栖霞区, 建邺区, 玄武区, 鼓楼区]
+    previous: [multi/njcity-20261214/research.db]
+    sources:
+      njzl:
+        shared:
+          adapter: core:municipal_room
+          pricing_unit: partial
+          first: https://njzl.njfcj.gov.cn/rent/houselist/r-2_d-{area}_ru-1
+          next: https://njzl.njfcj.gov.cn/rent/houselist/r-2_d-{area}_ru-1_p-{page}
+          start: 1
+          pages: 3
+        entire: {start: 5, pages: 3}
+      house365:
+        shared:
+          first: https://nj.rent.house365.com/district_rent/d{area}-r2-x1.html
+          next: https://nj.rent.house365.com/district_rent/d{area}-p{page}-r2-x1.html
+          pricing_unit: shared
+          params: {shared: true}
+          start: 1
+          pages: 10
+        entire: {start: 1, pages: 1}
+  shanghai:
+    base: config/collection/pudong.yaml
+    districts: [杨浦区, 闵行区, 徐汇区, 松江区, 浦东新区]
+    catalogs:
+      - {source: lj2019, path: multi/shfocus-1214/catalog-0.json}
+      - {source: lj2019, path: multi/shfocus-1214/catalog-1.json}
+      - {source: lj2019, path: multi/shfocus-1214/catalog-2.json}
+      - {source: lj2019, path: multi/shfocus-1214/catalog-3.json}
+      - {source: lj2019, path: multi/shfocus-1214/catalog-4.json}
+      - {source: osm, path: multi/geo/shanghai/compounds.json, license: ODbL-1.0, url: "https://www.openstreetmap.org/copyright"}
+    previous:
+      - multi/shfocus-1214/0/research.db
+      - multi/shfocus-1214/1/research.db
+      - multi/shfocus-1214/2/research.db
+      - multi/shfocus-1214/3/research.db
+      - multi/shfocus-1214/4/research.db
+    sources:
+      shzfzl:
+        shared: {adapter: government:shanghai_room, pricing_unit: per_room, start: 1, pages: 10}
+        entire: {start: 4, pages: 12}

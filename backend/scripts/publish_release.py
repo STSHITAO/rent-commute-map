@@ -49,10 +49,12 @@ def main():
     review = modes.add_parser("assess", help="Calculate per-unit acceptance and optionally save an aggregate-only report")
     review.add_argument("--plans", type=Path, required=True)
     publish = modes.add_parser("publish", help="Build and activate an immutable aggregate release")
-    publish.add_argument("--release-id", required=True)
-    publish.add_argument("--algorithm-version")
-    publish.add_argument("--plans", type=Path)
-    for command in review, publish:
+    prepare = modes.add_parser("prepare", help="Stage an isolated candidate for independent verification")
+    for command in publish, prepare:
+        command.add_argument("--release-id", required=True)
+        command.add_argument("--algorithm-version")
+        command.add_argument("--plans", type=Path)
+    for command in review, publish, prepare:
         command.add_argument("--holdouts", type=Path)
         command.add_argument("--matches", type=Path)
         command.add_argument("--traffic", type=Path, help="City-to-traffic mapping with paths relative to this JSON")
@@ -104,9 +106,10 @@ def main():
         result = publisher.publish(
             args.release_id, store=store, plans=plans, holdouts=holdouts, matches=matches, traffic=traffic,
             traffic_dir=traffic_dir, algorithm_version=args.algorithm_version, now=now,
+            prepare_only=args.mode == "prepare",
         )
         _report(args.report, result)
-        return 0 if result["published"] else 1
+        return 0 if result["published"] or result.get("prepared") else 1
     except ValidationError as error:
         parser.error(", ".join(f"{item['loc']}: {item['type']}" for item in error.errors(include_input=False)))
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, ReleaseUnavailable) as error:

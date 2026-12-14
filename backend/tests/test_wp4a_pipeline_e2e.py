@@ -7,12 +7,13 @@ from backend.scripts import (
     benchmark_performance, build_fare_matrix, build_metro_graph, etl_rent_data, export_case_report,
     extract_metro_evidence_draft, import_fare_evidence, publish_release, release_audit, validate_metro_truth,
 )
-from backend.tests.wp1_fixtures import CITY, batch, catalog, encode, holdouts, observation, plan
+from backend.tests.wp1_fixtures import CITY, batch, catalog, encode, holdouts, observation, plan, supply_fixture_review
 from backend.tests.wp2_fixtures import point
 from backend.tests.wp4a_fixtures import FixtureClock, case, cli_config, invoke, write_tiny_pbf
 
 
 def test_complete_offline_cli_pipeline_in_disposable_directory(tmp_path, raw_store, monkeypatch):
+    supply_fixture_review(monkeypatch)
     for module in (raw_module, publish_release, release_audit):
         monkeypatch.setattr(module, "datetime", FixtureClock)
     config_dir, sources = cli_config(tmp_path, raw_store)

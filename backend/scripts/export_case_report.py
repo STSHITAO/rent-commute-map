@@ -114,6 +114,20 @@ def _route_segments(client, request, result, network):
 
 def _case_tables(result, segments):
     tables = []
+    metadata = result.get("metadata")
+    if metadata:
+        coverage = metadata.get("coverage") or {}
+        warnings = metadata["warnings"]
+        tables.append(_table("搜索与票价覆盖", ("指标", "值"), [
+            ("搜索范围", "已核验路径子集" if metadata["optimality_scope"] == "verified_subset" else "已发布的核验路径"),
+            ("合格小区数", metadata["eligible_count"]),
+            ("覆盖站点 / 服务区运营站", f"{coverage.get('covered_stations')} / {coverage.get('eligible_stations')}"),
+            ("票价及排序完整小区 / 可行小区", f"{metadata['fare_complete_count']} / {metadata['feasible_count']}"),
+            ("未核验直走数", metadata["unverified_direct_walk_count"]),
+            ("路由失败数", metadata["routing_failed_count"]),
+            ("费用限制", "等时路线票价次序未核" if "ROUTE_FARE_TIE_INCOMPLETE" in warnings else
+             "可行路线存在缺价" if "INCOMPLETE_FARE_COVERAGE" in warnings else "未触发票价警示"),
+        ]))
     base = result["baseline"]
     theory, current = base["theoretical_rent"], base["current_home"]
     tables.append(_table("租金基准", ("口径", "月租（元）", "样本说明"), [
@@ -136,6 +150,10 @@ def _case_tables(result, segments):
         schemes.append((label, home["name"], _value(home["rent_median"]),
                         f"{_value(home['rent_p25'])}–{_value(home['rent_p75'])}",
                         _value(scheme["total_commute_minutes"]), _value(scheme["generalized_monthly_cost"])))
+        tables.append(_table(label + " · 挂牌统计", ("独立样本数", "观测开始", "观测结束", "置信等级"), [
+            (_value(home["independent_sample_count"]), _value(home["observed_from"]),
+             _value(home["observed_to"]), home["confidence"]),
+        ]))
         tables.append(_table(label + " · 基准差额与回本", ("指标", "值"), [
             ("理论基准租金差（元/月）", _value(cmp["theoretical_rent_difference"])),
             ("当前住址租金差（元/月）", _value(cmp["actual_rent_difference"])),

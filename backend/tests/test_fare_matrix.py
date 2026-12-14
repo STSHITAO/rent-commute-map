@@ -46,7 +46,7 @@ def test_official_rule_station_pair_fixtures(city, distance, expected):
     provider = MatrixFareProvider(matrix)
     quote = provider.lookup_fare(*stations, scope)
     assert (quote.fare_fen, quote.status) == (expected, "official_rule")
-    assert matrix.cells[*stations, scope].billed_distance_m == distance
+    assert matrix.cells[(*stations, scope)].billed_distance_m == distance
     assert provider.lookup_fare(*stations[::-1], scope).fare_fen is None
 
 

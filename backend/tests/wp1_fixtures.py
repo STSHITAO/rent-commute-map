@@ -140,7 +140,7 @@ def holdouts(layout="2br", *, rent=5000, count=100, prefix="truth"):
         HoldoutSample(
             source_id="source_b", source_listing_id=f"{prefix}-{layout}-{index}", city=CITY,
             layout=layout, rental_type="entire", price_type="listing", evidence_id=f"e-{prefix}-{index}",
-            community_id=f"c{index % 200:03}", monthly_rent=rent,
+            community_id=f"c{index % 200:03}", monthly_rent=rent, observed_at="2026-12-04T01:00:00Z",
         )
         for index in range(count)
     ]
@@ -159,8 +159,15 @@ def transport(tmp_path, catalog200):
     return directory, metro_inputs(directory, catalog200)
 
 
+def supply_fixture_review(monkeypatch):
+    """Substitute external reviewers only for disposable legacy WP1/WP4A tests."""
+    from backend.app.db import production_preflight
+    monkeypatch.setattr(production_preflight, "review", lambda root, bound, manifest: production_preflight.digest(bound))
+
+
 @pytest.fixture
-def accepted_release(tmp_path, raw_store, transport):
+def accepted_release(tmp_path, raw_store, transport, monkeypatch):
+    supply_fixture_review(monkeypatch)
     traffic_dir, traffic = transport
     fill_unit(raw_store, "accepted-1", "1br", base_rent=4500)
     fill_unit(raw_store, "accepted-2", "2br")

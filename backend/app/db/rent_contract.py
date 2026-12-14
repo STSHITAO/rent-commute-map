@@ -38,7 +38,7 @@ def parse_instant(value: str | datetime) -> datetime:
     if isinstance(value, str):
         if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)", value):
             raise ValueError("Expected an RFC 3339 timestamp with offset")
-        value = datetime.fromisoformat(value)
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if not isinstance(value, datetime) or value.utcoffset() is None:
         raise ValueError("Expected offset-aware timestamp")
     return value.astimezone(timezone.utc)

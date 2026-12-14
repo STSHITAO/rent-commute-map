@@ -9,15 +9,122 @@ sources:
     allowed_purposes: []
     attribution: null
     default_coord_type: wgs84
-  - source_id: lianjia
-    provider: 链家
-    acquisition_url: https://www.lianjia.com/
-    license_or_authorization: 待核验用途授权
+  - source_id: njzl
+    provider: 南京市住房租赁服务平台
+    acquisition_url: https://njzl.njfcj.gov.cn/rent/index/
+    license_or_authorization: 公开列表仅限本地研发试采，未核准生产或独立验证用途
     approval_status: pending
     verified_on: null
-    allowed_purposes: []
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: lianjia
+    provider: 链家
+    acquisition_url: https://nj.lianjia.com/zufang/
+    license_or_authorization: 公开列表仅限本地研发试采，未核准生产或独立验证用途
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
     attribution: null
     default_coord_type: gcj02
+  - source_id: i5i5j
+    provider: 我爱我家
+    acquisition_url: https://nj.5i5j.com/zufang/
+    license_or_authorization: 公开列表仅限本地研发试采，未核准生产或独立验证用途
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: fang
+    provider: 房天下
+    acquisition_url: https://zu.fang.com/nj/
+    license_or_authorization: 公开列表仅限本地研发试采，未核准生产或独立验证用途
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: anjuke
+    source_family: group58
+    provider: 安居客
+    acquisition_url: https://nj.zu.anjuke.com/
+    license_or_authorization: 公开列表仅限本地研发试采，未核准生产或独立验证用途
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: wuba
+    provider: 58同城南京公开租金走势
+    source_family: group58
+    acquisition_url: https://nj.zf.58.com/zujin/
+    license_or_authorization: 公开统计仅本地研究比对，不作挂牌或生产数据
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: house365
+    provider: 365淘房
+    source_family: house365
+    acquisition_url: https://nj.rent.house365.com/district_rent/
+    license_or_authorization: 公开列表本地研究，未获生产及再分发授权
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: meethome
+    provider: 相寓
+    source_family: i5i5j
+    acquisition_url: https://nj.meethome.com/newHouse/type1
+    license_or_authorization: 公开列表本地研究，未获生产及再分发授权
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: haofang
+    provider: 悠居客
+    source_family: haofang
+    acquisition_url: https://sharem.haofang.net/nj/zufang
+    license_or_authorization: 公开列表本地研究，未获生产及再分发授权
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: njshjf
+    provider: 南京房产网
+    source_family: njshjf
+    acquisition_url: https://www.njshjf.com/house/chuzhu.html
+    license_or_authorization: 公开列表本地研究，未获生产及再分发授权
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: shzfzl
+    provider: 上海住房租赁公共服务平台
+    source_family: shzfzl
+    acquisition_url: https://zfzl.fgj.sh.gov.cn/HouseInfo/getHouseInfo
+    license_or_authorization: 公开列表本地研究，未获生产及再分发授权
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: leyoujia
+    provider: 乐有家南京
+    source_family: leyoujia
+    acquisition_url: https://nanjing.leyoujia.com/zf/
+    license_or_authorization: 公开列表本地研究，未获生产及再分发授权
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
   - source_id: benchmark_seed
     provider: 本地演示生成器
     acquisition_url: null

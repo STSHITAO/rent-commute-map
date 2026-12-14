@@ -1,0 +1,28 @@
+parent: config/collection/catchments.yaml
+cities:
+  nanjing:
+    targets:
+      njzl:
+        - {district: 栖霞区, label: 仙林街道, index: 64, rooms: [1, 2, null]}
+        - {district: 江宁区, label: 秣陵街道, index: 91, rooms: [1, 2, null]}
+        - {district: 雨花台区, label: 中国（南京）软件谷, index: 89, rooms: [1, 2]}
+        - {district: 建邺区, label: 建邺区河西中央商务区, index: 29, rooms: [1, 2]}
+        - {district: 栖霞区, label: 南京仙林大学城, index: 72, rooms: [1, 2]}
+        - {district: 雨花台区, label: 铁心桥街道, index: 85, rooms: [1, 2, null]}
+        - {district: 江宁区, label: 淳化街道, index: 93, rooms: [1, 2]}
+        - {district: 建邺区, label: 沙洲街道, index: 23, rooms: [1, 2]}
+  shanghai:
+    targets:
+      shzfzl:
+        - {district: 闵行区, label: 紫晶南园, rooms: [null, 1, 2]}
+        - {district: 浦东新区, label: 香楠小区, rooms: [null, 1, 2]}
+        - {district: 松江区, label: 保利西子湾, rooms: [null, 1, 2]}
+        - {district: 闵行区, label: 沧源小区, rooms: [null, 1, 2]}
+        - {district: 闵行区, label: 虹梅景苑一街坊, rooms: [null, 1, 2]}
+        - {district: 松江区, label: 御上海, rooms: [null, 1, 2]}
+        - {district: 闵行区, label: 银春小区, rooms: [null, 1, 2]}
+        - {district: 浦东新区, label: 张江汤臣豪园, rooms: [null, 1, 2]}
+        - {district: 闵行区, label: 凤凰景苑, rooms: [null, 1, 2]}
+        - {district: 杨浦区, label: 同济新村, rooms: [null, 1, 2]}
+        - {district: 松江区, label: 首创锦悦, rooms: [null, 1, 2]}
+        - {district: 闵行区, label: 鹤北新村, rooms: [null, 1, 2]}

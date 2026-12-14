@@ -394,10 +394,10 @@ def main() -> int:
     try:
         configs = CityConfigRegistry.load(args.config_dir)
         config = configs[args.city]
-        SourceRegistry.load(args.sources).require("lianjia", "local_observation", local_day(datetime.now(timezone.utc), config))
+        SourceRegistry.load(args.sources).require_local("lianjia", local_day(datetime.now(timezone.utc), config))
     except (OSError, ValueError, KeyError):
-        parser.error("Live collection requires a configured city and approved local-use source")
-    with httpx.Client(follow_redirects=False, timeout=15, headers={"User-Agent": "LocalRentStats/1.0"}) as client:
+        parser.error("Live collection requires a configured city and registered local-use source")
+    with httpx.Client(follow_redirects=False, trust_env=False, timeout=15, headers={"User-Agent": "LocalRentStats/1.0"}) as client:
         adapter = LianjiaCollector(args.city, args.district, args.snapshot_month, catalog, client, configs=configs)
         state = adapter.run(args.output, args.max_pages, resume=args.resume)
     print(json.dumps({**state, "unmatched_catalog_rows": adapter.unmatched}, ensure_ascii=False))
