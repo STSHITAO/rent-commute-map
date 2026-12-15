@@ -1,0 +1,11 @@
+# Local research only. A search fetches one public list page per enabled source.
+nanjing:
+  entire:
+    njzl: {adapter: municipal_name, product: residential, seconds: 11}
+    house365: {adapter: house365_name, product: residential, seconds: 4}
+shanghai:
+  entire:
+    fang: {adapter: fang_name, product: housing_candidate, seconds: 5}
+    shzfzl: {adapter: shanghai_name, product: housing_candidate, seconds: 4}
+  shared:
+    shzfzl: {adapter: shanghai_room_name, product: housing_candidate, seconds: 4}

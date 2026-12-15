@@ -22,7 +22,7 @@ from .optimize import (
 from .read_api import MetroRouteResponse
 
 DemoLayout = Annotated[str, Field(pattern=r"^(any|[1-9][0-9]*br)$")]
-PriceMode = Literal["hybrid", "observed", "area_only"]
+PriceMode = Literal["hybrid", "observed", "area_only", "community_mean"]
 Floor = Literal[0, 1, 3, 6]
 
 
@@ -34,6 +34,8 @@ class DemoRequest(OptimizeRequest):
 
     @model_validator(mode="after")
     def sample_basis(self):
+        if self.price_mode == "community_mean" and self.layout != "any":
+            raise ValueError("Community means pool all layouts")
         if self.min_samples is not None and (self.min_samples == 0) != (self.price_mode == "area_only"):
             raise ValueError("Zero samples are available only in area_only")
         return self
@@ -45,7 +47,8 @@ class Quote(ContractModel):
     source_count: int
     source_families: int
     coordinate_source: str
-    method: Literal["observed", "shrunk", "thin_observed", "area_reference"]
+    method: Literal["observed", "shrunk", "thin_observed", "area_reference", "community_mean"]
+    rent_mean: float | None = None
     observed_rent_median: float | None
     neighbors: int = 0
     support_n: int = 0

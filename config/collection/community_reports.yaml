@@ -1,0 +1,11 @@
+nanjing:
+  districts: [鼓楼区, 建邺区, 江宁区, 栖霞区, 玄武区, 秦淮区, 雨花台区, 浦口区, 六合区]
+  reports:
+    anjuke: [anjuke, 鼓楼区, https://nj.zu.anjuke.com/zujin/guloua/]
+    wuba: [wuba, 鼓楼区, https://nj.zf.58.com/zujin/gulouqu/]
+shanghai:
+  districts: [徐汇区, 浦东新区, 杨浦区, 闵行区, 静安区, 普陀区, 黄浦区, 松江区, 虹口区, 宝山区, 嘉定区, 青浦区, 长宁区, 奉贤区]
+  labels: {浦东新区: 浦东}
+  reports:
+    anjuke_sh: [anjuke, 徐汇区, https://sh.zu.anjuke.com/zujin/xuhui/]
+    wuba_sh: [wuba, 徐汇区, https://sh.zf.58.com/zujin/xuhui/]

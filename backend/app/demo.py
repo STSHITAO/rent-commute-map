@@ -50,6 +50,10 @@ def select_rows(city, layout, rental, price, mode, floor, target=None):
     if floor not in (0, 1, 3, 6) or (floor == 0) != (mode == "area_only"):
         raise _error(422, "SAMPLE_BASIS_CONFLICT")
     pool = getattr(city, "area_groups", {}) if mode == "area_only" else city.groups
+    if mode == "community_mean":
+        if layout != "any":
+            raise _error(422, "COMMUNITY_MEAN_REQUIRES_ANY_LAYOUT")
+        pool = getattr(city, "mean_groups", {})
     available, picked, quotes = set(), {}, {}
     for key, bucket in sorted(pool.items()):
         if (layout not in {"any", key[0]}) or key[1:] != (rental, price):
@@ -83,6 +87,9 @@ def _quoted(scheme, quotes):
     home = scheme.community
     fields = dict(home)
     info = quotes[home.id]
+    if info["method"] == "community_mean":
+        # The optimizer used the mean. Keep the actual median in its own API field.
+        fields["rent_median"] = info["observed_rent_median"]
     if info["method"] == "area_reference":
         fields["confidence"] = "area_reference"
     return DemoScheme(**{**dict(scheme), "community": DemoHome(**fields, **info)})
@@ -101,7 +108,7 @@ def _city(catalog, city, version):
     return result
 
 
-def _run(catalog, body):
+def _run(catalog, body, *, price_view=None):
     def failure(status, reason):
         return DemoResponse(
             status=status, reason_code=reason, effective_constraints=effective_constraints(body)
@@ -119,6 +126,8 @@ def _run(catalog, body):
         return failure("INVALID_INPUT", "INVALID_COORDINATES")
     if not all(city.cfg.contains_point(p) for p in works):
         return failure("OUTSIDE_SERVICE_AREA", "WORKPLACE_OUTSIDE_SERVICE_AREA")
+    if price_view and body.price_mode == "community_mean":
+        city = price_view(city, body.rental_type)
     picked, quotes, available, floor = select_rows(
         city, body.layout, body.rental_type, body.price_type, body.price_mode, body.min_samples
     )
@@ -303,7 +312,7 @@ def _summary(rows):
     )
 
 
-def create_demo_app(loader=DemoCatalog):
+def create_demo_app(loader=DemoCatalog, *, price_view=None, on_close=None):
     @asynccontextmanager
     async def lifespan(application):
         application.state.demo = loader()
@@ -314,6 +323,8 @@ def create_demo_app(loader=DemoCatalog):
             yield
         finally:
             log.removeFilter(privacy)
+            if on_close:
+                on_close()
 
     api = FastAPI(
         title="住哪划算 · 双城本地 Demo",
@@ -371,7 +382,9 @@ def create_demo_app(loader=DemoCatalog):
                     open_layouts=sorted({key[0] for key in c.groups if key[1] == "entire"}),
                     modes=["metro"],
                     default_layout="any",
-                    price_modes=["hybrid", "observed", "area_only"],
+                    price_modes=["hybrid", "observed", "area_only"]
+                    + (["community_mean"] if getattr(c, "mean_groups", {}) else []),
+                    mean_stats=getattr(c, "mean_stats", None),
                     rent_units=c.units,
                     **c.traffic,
                 )
@@ -394,7 +407,7 @@ def create_demo_app(loader=DemoCatalog):
 
     @api.post("/api/v1/optimize", response_model=DemoResponse)
     def optimize(body: DemoRequest, response: Response):
-        result = _run(api.state.demo, body)
+        result = _run(api.state.demo, body, price_view=price_view)
         response.status_code = {"INVALID_INPUT": 422, "ROUTING_UNAVAILABLE": 503}.get(result.status, 200)
         return result
 
@@ -412,9 +425,12 @@ def create_demo_app(loader=DemoCatalog):
         min_samples: int | None = None,
         price_type: PriceType = "listing",
         release_id: str | None = None,
+        rent_version: str | None = None,
     ):
         data = api.state.demo
         c = _city(data, city, release_id)
+        if price_view and price_mode == "community_mean":
+            c = price_view(c, rental_type, rent_version)
         selected, quotes, _, _ = select_rows(c, layout, rental_type, price_type, price_mode, min_samples, id)
         h = selected.get(id)
         if h is None:
@@ -429,7 +445,7 @@ def create_demo_app(loader=DemoCatalog):
             subdistrict=None,
             point=wgs84_to_gcj02(h.point),
             h3_res8=h.h3_cell,
-            rent_median=h.rent,
+            rent_median=quotes[id]["observed_rent_median"] if price_mode == "community_mean" else h.rent,
             rent_p25=h.rent_p25,
             rent_p75=h.rent_p75,
             independent_sample_count=h.independent_sample_count,
@@ -464,7 +480,8 @@ def create_demo_app(loader=DemoCatalog):
                     **c.graph.stats,
                     places=len(c.places),
                     communities=c.observed_count,
-                    area_references=len(c.points) - c.observed_count,
+                    area_references=getattr(c, "area_count", len(c.points) - c.observed_count),
+                    mean_stats=getattr(c, "mean_stats", None),
                     fare_source=c.cfg.fare.source_url,
                     fare_status="estimated",
                 )
@@ -494,6 +511,7 @@ def create_demo_app(loader=DemoCatalog):
         min_samples: int | None = None,
         price_type: PriceType = "listing",
         release_id: str | None = None,
+        rent_version: str | None = None,
         west_lng: Longitude | None = None,
         south_lat: Latitude | None = None,
         east_lng: Longitude | None = None,
@@ -501,6 +519,8 @@ def create_demo_app(loader=DemoCatalog):
     ):
         data = api.state.demo
         c = _city(data, city, release_id)
+        if price_view and price_mode == "community_mean":
+            c = price_view(c, rental_type, rent_version)
         bbox = _bbox(west_lng, south_lat, east_lng, north_lat)
         grids, stations = defaultdict(list), defaultdict(list)
         selected, _, _, floor = select_rows(c, room_type, rental_type, price_type, price_mode, min_samples)

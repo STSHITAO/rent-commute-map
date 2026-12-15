@@ -1,0 +1,69 @@
+.commute-curve .curve-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: #526f6d;
+  font-size: 12px;
+}
+.curve-key span::before {
+  content: '';
+  display: inline-block;
+  margin: 0 6px 3px 0;
+  width: 19px;
+  border-top: 3px solid #078671;
+}
+.curve-key span + span::before {
+  border-top: 3px dashed #bb721d;
+}
+.commute-curve > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 12px auto;
+  max-width: 560px;
+  fill: #526f6d;
+  font-size: 12px;
+}
+.commute-curve summary {
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.commute-curve .curve-options {
+  margin: 12px 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+  max-height: 230px;
+  overflow: auto;
+  gap: 7px;
+}
+.curve-options button.outline {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 14px;
+  font-size: 12px;
+  height: auto;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.curve-options button.outline b {
+  font-size: 16px;
+}
+.curve-options button.outline.wider {
+  color: #93560f;
+  border-color: #eac99c;
+}
+.curve-options button.outline:hover,
+.curve-options button.outline:focus-visible {
+  color: #fff;
+  background-color: #078671;
+}
+.curve-options button.outline.wider:is(:hover, :focus-visible) {
+  background-color: #93560f;
+}
+.commute-curve .muted {
+  font-size: 12px;
+  line-height: 1.7;
+}

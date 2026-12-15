@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 
 
-def _card(info, city_code, area_code, district):
+def _card(info, city_code, area_code, district, *, all_layouts=False):
     link = info.select_one("p.title a[href]")
     terms = info.select_one("p.font15")
     price = info.select_one(".moreInfo span.price")
@@ -24,7 +24,8 @@ def _card(info, city_code, area_code, district):
     fields = terms.get_text("", strip=True).split("|")
     if not key or len(fields) < 3 or fields[0] != "整租":
         return None
-    rooms = re.fullmatch(r"([12])室(?:\d+厅)?", fields[1])
+    pattern = r"([1-9]\d*)室(?:\d+厅)?" if all_layouts else r"([12])室(?:\d+厅)?"
+    rooms = re.fullmatch(pattern, fields[1])
     sqm = re.fullmatch(r"(\d+(?:\.\d+)?)㎡", fields[2])
     rent = re.fullmatch(r"(\d+(?:\.\d+)?)元/月", price.parent.get_text("", strip=True))
     name = community.get_text(strip=True)

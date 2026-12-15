@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>住哪划算 · 通勤与租房选址</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="panels.css" />
+    <link rel="stylesheet" href="location.css" />
+    <link rel="icon" href="logo.svg" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <div class="brand"><img src="logo.svg" alt="" width="35" height="35" />住哪划算</div>
+        <label class="city"
+          ><i data-icon="pin"></i
+          ><select aria-label="城市" id="city">
+            <option>南京</option></select
+          ><i data-icon="down"></i
+        ></label>
+        <nav>
+          <button data-act="home" class="active"><i data-icon="compass"></i>智能选址</button>
+          <button data-act="heat"><i data-icon="map"></i>租金地图</button>
+          <button data-act="compare"><i data-icon="compare"></i>方案对比</button>
+          <button data-act="move"><i data-icon="calc"></i>搬家测算</button>
+        </nav>
+        <div class="tools">
+          <button data-act="history" title="收藏和历史" aria-label="收藏和历史">
+            <i data-icon="bookmark"></i><span>我的收藏</span>
+          </button>
+          <button data-act="help" title="数据与算法说明" aria-label="数据与算法说明">
+            <i data-icon="help"></i><span>数据说明</span>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <form class="panel side" id="filters" autocomplete="off">
+        <div class="between">
+          <h2><i data-icon="tune"></i>选址条件</h2>
+          <button type="button" class="subtle" data-act="reset"><i data-icon="reset"></i>重置</button>
+        </div>
+        <div class="switch" id="mode">
+          <button type="button" data-mode="single"><i data-icon="user"></i>单人通勤</button
+          ><button type="button" data-mode="couple" class="on"><i data-icon="users"></i>双人通勤</button>
+        </div>
+        <div id="works"></div>
+        <div class="total between">
+          <label><input type="checkbox" id="cap" /> 双人单程合计上限</label
+          ><label class="unit short"
+            ><input
+              id="total"
+              aria-label="双人合计上限"
+              type="number"
+              min="0"
+              step="any"
+              value="75"
+              required
+            /><span>分钟</span></label
+          >
+        </div>
+        <div class="rule"></div>
+        <div class="between">
+          <label for="budget">月租预算</label
+          ><label class="unit amount"
+            >¥<input id="budget" type="number" value="3500" min="0" step="any" required /><span
+              >/ 月</span
+            ></label
+          >
+        </div>
+        <input type="range" id="budgetRange" min="500" max="8500" step="100" aria-label="月租上限" />
+        <div class="between micro"><span>¥500</span><span id="budgetMax"></span></div>
+        <div class="pair">
+          <label
+            >租赁方式<select id="rental">
+              <option value="entire">整租</option>
+              <option value="shared">合租单间</option>
+            </select></label
+          >
+          <label id="meanField" hidden
+            >均价样本数<select id="averageFloor">
+              <option value="1">至少 1 条</option>
+              <option value="3">至少 3 条</option>
+              <option value="6">至少 6 条</option>
+            </select></label
+          >
+          <label id="layoutField"
+            >户型偏好<select id="layout">
+              <option value="any">不限户型</option>
+            </select></label
+          >
+        </div>
+        <label class="between"
+          >到地铁站步行上限<span class="unit short"
+            ><input
+              id="walk"
+              aria-label="住宅端步行上限"
+              type="number"
+              value="15"
+              min="10"
+              max="25"
+              step="any"
+              required
+            /><span>分钟</span></span
+          ></label
+        >
+        <button type="button" class="between more" data-act="advanced">
+          <span><i data-icon="tune"></i>更多设置</span><small id="advSummary"></small><i data-icon="right"></i>
+        </button>
+        <button class="primary calculate" type="submit" id="run"><i data-icon="search"></i>计算推荐方案</button>
+        <p class="formnote" id="note" role="status"></p>
+      </form>
+      <section id="results" aria-label="选址结果">
+        <div class="empty panel">
+          <div class="spin"></div>
+          正在加载双城数据…
+        </div>
+      </section>
+    </main>
+    <footer>
+      仅用于本地体验 · 挂牌样本不代表实时房源，步行、地铁时间与票价均为估算。<button data-act="help">
+        查看覆盖范围
+      </button>
+    </footer>
+    <dialog id="dialog" aria-labelledby="modalTitle">
+      <div class="dialoghead between">
+        <h2 id="modalTitle"></h2>
+        <button data-act="close" aria-label="关闭" class="icon"><i data-icon="close"></i></button>
+      </div>
+      <section id="inside"></section>
+    </dialog>
+    <div id="toast" role="status"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

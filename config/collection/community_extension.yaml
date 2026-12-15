@@ -1,0 +1,33 @@
+# Extend the previous public list sample without re-fetching the first pages.
+run: community-1215
+cities:
+  nanjing:
+    previous: [multi/wide-1214/nanjing/research.db]
+    base: config/collection/nanjing_city.yaml
+    districts: [秦淮区, 玄武区, 鼓楼区, 建邺区, 雨花台区, 江宁区, 栖霞区, 浦口区, 六合区]
+    all_layouts: true
+    pbf: data/valhalla/jiangsu-latest.osm.pbf
+    sources:
+      njzl:
+        entire:
+          first: https://njzl.njfcj.gov.cn/rent/houselist/r-1_d-{area}_ru-1
+          next: https://njzl.njfcj.gov.cn/rent/houselist/r-1_d-{area}_ru-1_p-{page}
+          start: 10
+          pages: 9
+      house365:
+        entire:
+          first: https://nj.rent.house365.com/district_rent/d{area}-r1-x1.html
+          next: https://nj.rent.house365.com/district_rent/d{area}-p{page}-r1-x1.html
+          start: 15
+          pages: 10
+  shanghai:
+    previous: [multi/wide-1214/shanghai/research.db]
+    base: config/collection/pudong.yaml
+    districts: [浦东新区, 静安区, 黄浦区, 长宁区, 杨浦区, 徐汇区, 普陀区, 虹口区, 闵行区, 松江区, 宝山区, 嘉定区, 青浦区, 奉贤区]
+    all_layouts: true
+    pbf: data/valhalla/shanghai-latest.osm.pbf
+    historical_meta: multi/audit/sh_point_meta.json
+    sources:
+      shzfzl:
+        entire: {start: 16, pages: 11}
+        shared: {adapter: government:shanghai_room, pricing_unit: per_room, start: 7, pages: 3}

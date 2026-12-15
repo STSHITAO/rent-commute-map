@@ -4,6 +4,42 @@
 
 [后端入口](../backend/app/demo.py) · [接口模型](../backend/app/schemas/demo.py) · [双城配置](../config/city_demo.json) · [验证结果](PROGRESS.md)
 
+## 在本机网页按通勤范围自动补查
+
+运行 `web_demo/start.cmd`，打开 [8787 网页](http://127.0.0.1:8787/)。输入工作地点 A、B，选小区均价并点击一次“计算推荐方案”。加载示例时只读本机数据。提交查询后立即呈现已有报价和缓存支持的结果，同时后台遍历通勤达标的缺价小区。有效新样本经去重后直接重算推荐。点“查看均价明细”可核对推荐用价与原价。原表有价但不足门槛的记录沿用现有缓存，自动任务只为缺价小区发新请求。
+
+- `GET /api/v1/places/search` 支持 `residential` 和区县加小区名。沿用已有坐标契约。通勤筛选包括双方单程、双人合计和住宅到站上限。查价前不按预算截断，不要求有挂牌或具体户型。搬家条件在优化时执行。
+- 网页先以 `DemoRequest` 调 `POST /api/v1/optimize`。8787 预览服务的小区均价模式会合入当前有效缓存。随后向 `POST /preview/auto-prices` 提交同一请求，返回令牌和查询进度。只有本机同源的显式提交能触发查价。独立的原始后端和生产服务未启用外部访问。
+- 每约 3 秒向 `POST /preview/auto-prices/{token}` 查询。按站点并行、站内串行。进度包括总数、已处理、缓存命中、暂停来源及受阻数量。`revision` 变化时网页重新调用优化接口。不同条件不会复用旧任务的排名。点击“停止补查”、修改条件、关闭页面时取消后续请求，90 秒没有轮询也会停止，已经发出的请求可能完成。取消接口为 `POST /preview/auto-prices/{token}/cancel`。
+- 优化输出的 `metadata.rent_version` 可作为同名查询参数传给完整列表、筛选过程、均价明细、社区和热力图接口，以固定一次推荐的价格。版本丢失且无法还原时返回 409。均价明细接口 `POST /preview/commute-prices` 不发外部请求，返回所有通勤达标小区、A/B 时间、原价和当前采用的均价。该表按预算和样本数标记，不应用搬家条件。
+- 按[来源配置](../config/collection/target_lookup.yaml)使用区县和公开小区名查询各站列表第一页，绝不发送工作地或用户输入地址。南京整租支持官方和 365，上海整租支持官方和房天下，上海单间支持官方按间条件，南京单间只读本地表。失败站点暂停，其余来源继续。按城市、小区身份、区县、名称、租赁产品及来源在 `data/local/wp4b/target/lists.sqlite` 复用 24 小时内的查询结果，包括确认空页。内存保存已算出的均价版本，重启后可以从本机结构化缓存重算，不重复请求平台。
+- 按区县和完整小区名核对，分期和同名不同位置不混合。旧样本仅在同季度、时间跨度不足 14 天且样本数和均价均能按 ID 复现时合并。无法还原的已有价格保持原值。无原价的小区可直接采用合格新样本。待复核极端值不自动参与推荐。整租按套、合租按间，样本数不足不放宽门槛。来源覆盖及查询速度有限，查无结果仍保留为缺价。
+
+命令默认只读已有查价缓存。复跑需有原本机底表和交通数据。首次按原采样计划重建去重对照库时加 `--rebuild-base config/collection/community_extension.yaml`。实际访问公开列表时追加 `--collect`，可加 `--source njzl` 等限定单站。上海的 `--extra 24` 从剩余缺价小区固定种子抽样。缓存过期后复查可能变化。
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path data/local/wp4b/deps).Path + ';' + (Get-Location).Path
+$env:PYTHONUTF8='1'
+conda run --no-capture-output -n pytorch-gpu python -B -m backend.scripts.target_rents --city nanjing --a 新街口 --b 元通 --total 75 --budget 3500 --count 36
+conda run --no-capture-output -n pytorch-gpu python -B -m backend.scripts.target_rents --city shanghai --a 漕河泾开发区 --b 陆家嘴 --cap-a 55 --cap-b 55 --total 95 --budget 6900 --count 36 --extra 24
+```
+
+## 只采集和更新本机小区均价
+
+在仓库根目录的 PowerShell 中运行以下命令。使用已有本机城市目录和本轮同窗历史样本，输出目录为 `data/local/wp4b/community/community-1215/<city>/`。
+
+```powershell
+$env:PYTHONPATH=(Resolve-Path data/local/wp4b/deps).Path + ';' + (Get-Location).Path
+$env:PYTHONUTF8='1'
+conda run --no-capture-output -n pytorch-gpu python -B -m backend.scripts.community_rents --fetch --activate-local
+```
+
+- `--fetch` 按[扩展采集配置](../config/collection/community_extension.yaml)运行已登记的公开列表适配器，按站点限速并沿用分页缓存，跳过已处理页面。去掉此参数只重放本地缓存。`--city shanghai` 可单城执行。站点返回验证或访问限制时停止该站，空页不算作样本。
+- 续跑同一轮用原 `--run`。新一轮需给新名称，按实际页码调整配置，历史前置库必须在同一季度、14 天内，超过窗口须换基线或清空 `previous` 并从首页重采。此配置只适合本次本机研究。
+- `community.db` 与 `community-rents.csv` 只含分小区、分租赁产品的汇总。去重所需的最少列表字段沿用本机隔离缓存。没有可靠坐标的小区名称另列 `unlocated.csv`，按行政区和原名分组，仅供人工核对。各平台页数、有效条数、过滤及增量见 `summary.json`。
+- `--activate-local` 通过校验后只安装本地 Demo 的均价 CSV，重启本机预览服务后生效。未提供该参数时只生成实验文件。新表纳入版本号；旧分户型表、正式数据库和发布指针保持不变。
+- 可选的小区榜单核对命令为 `python -m backend.scripts.community_reports --city nanjing --run <本轮名称>`，仍用上述环境。此命令只读已登记的公开区级报告，遇验证或异常即停。榜单不含可靠的全小区样本量，安居客与 58 按同一来源组处理，均不纳入均价。
+
 ## 准备数据
 
 从仓库根目录运行。使用安装了 [Demo 依赖](../backend/requirements-demo.txt) 的独立 Python 环境。仓库没有分发真实数据库、平台页面、地图提取文件或浏览器数据。只检查接口和离线测试时可跳过本节，见[快速验证](../README.md#快速验证)。
@@ -117,11 +153,12 @@ $d.segments | Format-Table kind,line_id,direction_id,minutes
 ```
 
 - 单人用 `single`，仅传 A，取消总时长上限。双人用 `couple`，必须各有一个 A 和 B。总时长上限可为空。住宅端步行上限 10 至 25 分钟，工作端步行计入个人总时长。默认每人每月 22 天，时间价值默认 0 元/小时。示例按 30 元/小时演示时间和租金的取舍。
-- 省略 `layout` 或传 `any` 即不限户型。默认 `rental_type=entire`。可按城市的 `open_layouts` 指定 `1br`、`2br`、`3br` 等。统计始终分户型。相同小区的通勤相同，先过滤样本数，再取该小区月租最低的合格户型，价格相同时优先样本多的单元。实际户型见 `schemes.*.community.layout` 和 `pareto.items[].community.layout`。`demo_coverage` 各阶段都按去重小区计数。
+- 网页优先用 `price_mode=community_mean`，同时传 `layout=any`。小程序可从 `GET /api/v1/cities` 的 `price_modes` 判断是否已装载均价表。每个小区按租赁方式独立统计，合并各户型去重挂牌，每条等权。整租和单间的单位分别是元/套/月和元/间/月。默认网页样本门槛为 3，后端按传入的 `min_samples` 过滤，可用 1、3 或 6。查小区与推荐时使用 `rent_mean` 比较预算、计算费用，`rent_median` 保留实际中位数。租金热力图显示网格或站点周边各小区均价的中位数。此模式的观测日期和数量见 `mean_stats`，与旧版 `rent_units` 分开，不可相加。
+- 其他模式下，省略 `layout` 或传 `any` 即不限户型。默认 `rental_type=entire`。可按城市的 `open_layouts` 指定 `1br`、`2br`、`3br` 等。旧版价格按户型统计。相同小区的通勤相同，先过滤样本数，再取该小区月租最低的合格户型，价格相同时优先样本多的单元。实际户型见 `schemes.*.community.layout` 和 `pareto.items[].community.layout`。`demo_coverage` 各阶段都按去重小区计数。
 - `rental_type=shared` 表示租一个房间，传 `any` 或 `1br`，与整租分开。原始整套住宅的室数不等于单间出租数。南京口径不明确的分租已排除，上海保留平台“按间”口径。价格均按元/月。
-- `price_mode=hybrid` 为默认。至少 3 条采用挂牌中位数（`method=observed`），1 至 2 条有足够近邻时采用收缩估价（`shrunk`），近邻不足保留挂牌原值（`thin_observed`）。`price_mode=observed` 只用原始挂牌中位数。两种方式均可传 `min_samples` 为 1、3 或 6，默认 1。1 至 5 条标为 `low_sample`，至少 6 条为 `reference`。切回上版查询口径可显式传户型和 3 条门槛。
+- `price_mode=hybrid` 为旧 API 兼容默认值。至少 3 条采用挂牌中位数（`method=observed`），1 至 2 条有足够近邻时采用收缩估价（`shrunk`），近邻不足保留挂牌原值（`thin_observed`）。`price_mode=observed` 只用原始挂牌中位数。两种方式均可传 `min_samples` 为 1、3 或 6，默认 1。1 至 5 条标为 `low_sample`，至少 6 条为 `reference`。切回上版查询口径可显式传户型和 3 条门槛。
 - `price_mode=area_only` 只查询无本小区挂牌的区域参考。省略 `min_samples` 或传 0。本地样本数与来源数均为 0，`observed_rent_median=null`，`confidence` 与 `method` 均为 `area_reference`。此时户型表示近邻估算所用的户型，日期和四分位取自近邻。无法证明该小区有对应户型、在出租或符合预算，请另起分区展示。无足够近邻不报价。
-- `rent_median` 兼容原有预算、排序和成本字段，表示本次采用的月租。若 `method=shrunk`，另显 `observed_rent_median` 和原挂牌四分位 `rent_p25`、`rent_p75`，估价可以落在原区间外。建议同时显示 `independent_sample_count`、`observed_to`、`neighbors`（邻近小区数）、`support_n`（邻近去重挂牌数）与 `max_distance_m`。面积分位单位为平方米，缺失为 null。正式入口沿用自身 OpenAPI。
+- 非均价模式下，`rent_median` 兼容原有预算、排序和成本字段，表示本次采用的月租。若 `method=shrunk`，另显 `observed_rent_median` 和原挂牌四分位 `rent_p25`、`rent_p75`，估价可以落在原区间外。建议同时显示 `independent_sample_count`、`observed_to`、`neighbors`（邻近小区数）、`support_n`（邻近去重挂牌数）与 `max_distance_m`。面积分位单位为平方米，缺失为 null。正式入口沿用自身 OpenAPI。
 - `schemes.lowest_rent`、`shortest_commute`、`most_balanced`、`best_value` 分别最小化月租、单程分钟之和、双方单程分钟差的绝对值和综合月成本。单人均衡方案为空。方案可能是同一个小区。月现金成本等于月租加每人单程票价乘 2 再乘通勤天数的合计。综合成本再加每人往返小时折价。
 - 按 `workplace_id` 对应本人，回传完整工作地和 `commute_by_workplace[].route_id`。按顺序读取 `segments`，`home_walk → initial_wait → ride → transfer → ride → work_walk`。用 `station_names` 映射站名。换乘时间已含走行和等车，`access` 给出的站内分钟已计入接驳。切勿重复加总。出入口缺失时显示站中心参考，不承诺指定出口开放。
 - `fare_status=estimated` 表示按 OSM 最短轨道里程估算的成人单程票价，未知金额用 null。等时费用排序仅在模型内有效。直接步行未核实，`unverified_walk_estimate_minutes` 有值时允许提示附近可考虑步行，不纳入最优方案。工作地为站点中心时末段可以为零。

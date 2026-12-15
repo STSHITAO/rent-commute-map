@@ -125,6 +125,26 @@ sources:
     allowed_purposes: [local_observation]
     attribution: null
     default_coord_type: null
+  - source_id: anjuke_sh
+    provider: 安居客上海公开租金走势
+    source_family: group58
+    acquisition_url: https://sh.zu.anjuke.com/zujin/
+    license_or_authorization: 公开小区统计仅限本地研究比对，未核准生产、再分发或挂牌入库
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
+  - source_id: wuba_sh
+    provider: 58同城上海公开租金走势
+    source_family: group58
+    acquisition_url: https://sh.zf.58.com/zujin/
+    license_or_authorization: 公开小区统计仅限本地研究比对，未核准生产、再分发或挂牌入库
+    approval_status: pending
+    verified_on: null
+    allowed_purposes: [local_observation]
+    attribution: null
+    default_coord_type: null
   - source_id: benchmark_seed
     provider: 本地演示生成器
     acquisition_url: null

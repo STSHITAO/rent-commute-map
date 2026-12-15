@@ -21,22 +21,23 @@ def inspect_url(source, url, when):
     return spec.family
 
 
-def rank_rows(strings, area):
+def rank_rows(strings, area, *, tabs=2):
     """Parse a five-tab report in the site's explicit 1,2,3,4,4+ order."""
     heading = re.compile(re.escape(area) + r"租金(最高|最低|上涨(?:最多)?|下跌(?:最多)?)的小区")
     kinds = ("high", "low", "up", "down")
     parts = heading.split(" ".join(strings))
-    if len(parts) < 17:
+    if tabs not in (2, 5) or len(parts) < 8 * tabs + 1:
         raise ValueError("Missing ranking sections")
     out = []
-    for i in range(8):
+    for i in range(4 * tabs):
         label, text = parts[1 + i * 2 : 3 + i * 2]
         if label[:2] != ("最高", "最低", "上涨", "下跌")[i % 4]:
             raise ValueError("Rank order changed")
         names = re.findall(r"(?:^|\s)([^\s%↑↓]{2,65}?)\s+([0-9]+(?:[.][0-9]+)?)\s*元/月", text)
         if len(names) > 5 or (not names and "暂无数据" not in text):
             raise ValueError("Unexpected report structure")
-        out.extend([1 + i // 4, kinds[i % 4], a, float(b)] for a, b in names)
+        layout = 1 + i // 4 if i < 16 else "over4"
+        out.extend([layout, kinds[i % 4], a, float(b)] for a, b in names)
     if not out:
         raise ValueError("Empty report")
     return out
