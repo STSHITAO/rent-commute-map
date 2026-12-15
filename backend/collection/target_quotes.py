@@ -3,6 +3,7 @@
 import sqlite3
 from collections import defaultdict
 from contextlib import closing
+from datetime import date
 from statistics import mean
 
 from backend.app.db.rent_contract import local_day, parse_instant
@@ -89,7 +90,7 @@ def _distribution(cfg, reps):
 def compare(cfg, row, pages, old, blocked):
     """Re-screen once across old and new cards. Never add two aggregate means."""
     current = [r for p in pages for r in p["rows"] if ml.identity(r) not in blocked]
-    # If a 24-hour cache straddles a quarter, keep the most recent quarter only.
+    # If a cache straddles a quarter, keep the most recent quarter only.
     last = max(local_day(parse_instant(p["at"]), cfg) for p in pages)
     current = [
         r
@@ -117,7 +118,19 @@ def compare(cfg, row, pages, old, blocked):
     status = "merged" if reps and prior else "target" if reps else "empty"
     review = any(r["monthly_rent"] > 50000 or r["monthly_rent"] < 500 for r in reps)
     # A target-only quote may fill a gap, but cannot silently replace an unreproducible sample.
-    usable = bool(reps) and not review and (combine or not row["baseline_n"])
+    # An independent newer period can stand on its own. Never mix old and new windows.
+    base_day = date.fromisoformat(row["baseline_to"]) if row.get("baseline_to") else None
+    first = min((local_day(parse_instant(r["observed_at"]), cfg) for r in hits), default=None)
+    newer = bool(
+        base_day
+        and first
+        and first > base_day
+        and (
+            (first - base_day).days >= 14
+            or (base_day.year, (base_day.month - 1) // 3) != (first.year, (first.month - 1) // 3)
+        )
+    )
+    usable = bool(reps) and not review and (combine or not row["baseline_n"] or newer)
     return dict(
         status=status,
         checked=[p["source"] for p in pages],
@@ -136,8 +149,9 @@ def compare(cfg, row, pages, old, blocked):
     )
 
 
-def include_quotes(cfg, mode, items):
-    groups = ns.pages(cfg.city_id, mode, items)
+def include_quotes(cfg, mode, items, *, groups=None):
+    if groups is None:
+        groups = ns.pages(cfg.city_id, mode, items)
     prior, blocked = baseline(cfg.city_id, mode, groups)
     owners = defaultdict(set)
     for cid, batch in groups.items():

@@ -14,8 +14,8 @@ function message(s, delta) {
   if (s.unsupported) return '当前租赁方式暂无在线来源，已用本地均价推荐。';
   if (!s.total && !s.skipped) return '通勤范围内没有需要补查的缺价小区。';
   const text = [s.running ? '正在自动查价' : s.failed.length ? '查价部分完成' : '自动查价完成'];
-  if (s.total) text.push('已查 ' + num(s.done) + ' / ' + num(s.total) + ' 个缺价小区');
-  if (s.cached) text.push('其中 ' + num(s.cached) + ' 个复用缓存');
+  if (s.total) text.push('已查 ' + num(s.done) + ' / ' + num(s.total) + ' 个原缺价小区');
+  if (s.cached) text.push('其中 ' + num(s.cached) + ' 个直接读库');
   if (s.skipped) text.push(num(s.skipped) + ' 个名称待核实');
   if (s.failed.length) text.push(s.failed.length + ' 个来源暂停');
   if (s.blocked) text.push(num(s.blocked) + ' 个未查到结果');

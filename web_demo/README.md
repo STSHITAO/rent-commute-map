@@ -10,6 +10,13 @@
 python -m uvicorn web_demo.server:app --host 127.0.0.1 --port 8787 --no-access-log
 ```
 
+## 小区均价库
+
+用户提交后先读取本地均价，后台只补查通勤内缺价且未在最近 7 天查过的来源。南京整租、上海整租和上海合租支持在线补查，南京合租使用已有本地数据。浏览器关闭后计划任务仍可运行。
+
+- 在仓库根目录运行 `web_demo\refresh_rents.cmd initial` 开始首次预采，`web_demo\refresh_rents.cmd status` 查看最近进度。
+- 在 PowerShell 运行 `.\web_demo\schedule_rents.ps1 -Action Install` 安装当前用户每日 09:00 更新。用 `-Action Status` 查看下次运行时间，`-Action Remove` 取消计划。[运行条件、更新周期和数据口径](../docs/CITY_DEMO.md)。
+
 ## 操作流程
 
 - 默认载入南京双人示例，两人每小时的时间价值均为 30 元。切换城市时会载入该城市示例。更改条件后按“计算推荐方案”更新结果。地点支持搜索、地图选点。有本地小区均价表时，网页默认用同小区同租赁方式的挂牌均价，至少 3 条去重样本，可切换为 1 或 6 条。整租跨户型合并，合租价格只对应一个房间。更多设置中保留历史分户型模式，缺少均价表时回退到智能估价。

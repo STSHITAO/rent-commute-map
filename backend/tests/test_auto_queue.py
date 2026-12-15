@@ -133,3 +133,22 @@ def test_cancellation_or_no_poll_stops_the_remaining_search(queue, monkeypatch, 
         resume.set()
     assert finished(queue, queue.start(CFG, "entire", [home("C")]))["done"] == 1
     assert calls == ["A", "C"]
+
+
+def test_reading_precomputed_prices_skips_other_sources_and_recent_empty_pages(queue, monkeypatch):
+    now = ns.time.time()
+    index = {
+        "A": {"mean": 2500, "checked": {"first": now}},
+        "B": {"mean": None, "checked": {"first": now - 2 * 86400, "other": now}},
+        "C": {"mean": None, "checked": {"first": now, "other": now - 8 * 86400}},
+    }
+    calls = []
+
+    def lookup(cfg, mode, row, source, wait):
+        calls.append((row["community_id"], source))
+        return "priced"
+
+    monkeypatch.setattr(ns, "lookup", lookup)
+    result = finished(queue, queue.start(CFG, "entire", [home(k) for k in index], index=index))
+    assert calls == [("C", "other")]
+    assert result["cached"] == 2 and result["done"] == 3 and result["revision"] == 1

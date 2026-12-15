@@ -1,32 +1,13 @@
 """Build a read-only price view for a local recommendation, without doing any network I/O."""
 
 import json
-from collections import Counter
 from copy import copy
 from dataclasses import replace
 from datetime import date
 from hashlib import sha256
 
 from backend.app.demo_data import residential_directory
-from backend.collection.target_quotes import include_quotes
-from backend.collection.targeting import name_key, public_name
-
-
-def _items(homes, prices):
-    # The whole directory is needed to reject same-district namesakes and cross-scope duplicates.
-    counts = Counter((h.district, name_key(h.name)) for h in homes.values())
-    for cid, h in homes.items():
-        if not public_name(h.name) or counts[h.district, name_key(h.name)] != 1:
-            continue
-        previous = prices.get(cid)
-        yield dict(
-            community_id=cid,
-            name=h.name,
-            district=h.district,
-            searchable=True,
-            baseline_n=previous.independent_sample_count if previous else 0,
-            baseline_mean=previous.rent if previous else None,
-        )
+from backend.collection.rent_index import sync
 
 
 def priced_city(city, mode):
@@ -38,9 +19,8 @@ def priced_city(city, mode):
     unit = ("any", mode, "listing")
     homes = residential_directory(city)
     prices = city.mean_groups.get(unit, {})
-    rows = list(_items(homes, prices))
-    include_quotes(city.cfg, mode, rows)
-    view.auto_quotes = {r["community_id"]: r["lookup"] for r in rows if "lookup" in r}
+    rows = sync(city, mode)
+    view.auto_quotes = {r["community_id"]: r["lookup"] for r in rows if r["lookup"]}
     if not view.auto_quotes:
         return view
     # Pin lookup outcomes too. An explicit empty page is different from an unqueried community.

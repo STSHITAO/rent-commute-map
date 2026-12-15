@@ -68,7 +68,7 @@ def project(cfg, mode, row, source, cards, at):
 
 def connect():
     ROOT_DIR.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(ROOT_DIR / "lists.sqlite")
+    db = sqlite3.connect(ROOT_DIR / "lists.sqlite", timeout=30)
     db.execute("""CREATE TABLE IF NOT EXISTS lists (
         city TEXT, mode TEXT, cid TEXT, district TEXT, name TEXT, source TEXT, at REAL, data TEXT,
         PRIMARY KEY(city,mode,cid,district,name,source))""")
@@ -98,27 +98,48 @@ def pages(city, mode, items):
         return {}
     known = {scope(city, mode, r) for r in items if r["searchable"]}
     result = {}
+    if not known:
+        return result
     with closing(connect()) as db:
-        for cid, district, name, source, data in db.execute(
-            "SELECT cid,district,name,source,data FROM lists WHERE city=? AND mode=? AND at BETWEEN ? AND ?",
-            (city, mode, time.time() - 86400, time.time()),
-        ):
+        query = (
+            "SELECT cid,district,name,source,data FROM lists WHERE city=? AND mode=? AND at BETWEEN ? AND ?"
+        )
+        params = [city, mode, time.time() - 86400, time.time()]
+        if len(known) == 1:
+            query += " AND cid=?"
+            params.append(next(iter(known))[2])
+        for cid, district, name, source, data in db.execute(query, params):
             if (city, mode, cid, district, name) in known and source in sources(city, mode):
                 result.setdefault(cid, []).append(json.loads(data))
     return result
 
 
-def lookup(cfg, mode, row, source, *, wait=False):
+def lookup(cfg, mode, row, source, *, wait=False, background=False):
     """One public list. A failed source pauses independently. No login or redirect handling."""
     city = cfg.city_id
     spec = sources(city, mode)[source]
     if not row["searchable"] or not public_name(row["name"]):
         return "unsupported"
     with closing(connect()) as db:
+        waiting_until = time.monotonic() + 65
         while True:
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 now = time.time()
+                # A background run may have filled this gap during the foreground queue wait.
+                if (
+                    wait
+                    and not background
+                    and db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='community_prices'"
+                    ).fetchone()
+                    and db.execute(
+                        """SELECT 1 FROM community_prices WHERE city=? AND mode=? AND cid=?
+                        AND district=? AND name=? AND mean_rent IS NOT NULL""",
+                        scope(city, mode, row),
+                    ).fetchone()
+                ):
+                    return "priced"
                 hit = db.execute(
                     """SELECT at FROM lists WHERE city=? AND mode=? AND cid=?
                                 AND district=? AND name=? AND source=?""",
@@ -131,9 +152,14 @@ def lookup(cfg, mode, row, source, *, wait=False):
                 if delay <= 0:
                     db.execute("INSERT OR REPLACE INTO throttle VALUES(?,?)", (source, now + 90))
                     break
-            if not wait or delay > spec["seconds"] + 1:
+            if not wait or delay > 90 or time.monotonic() >= waiting_until:
                 return "busy"
-            time.sleep(delay)
+            # A second process may be fetching for this host. Respect its lease and
+            # recheck after it commits, including a possible cache hit for the same home.
+            if delay > spec["seconds"] + 1:
+                time.sleep(0.6)
+            else:
+                time.sleep(delay + (0.5 if background else 0))
         status = "failed"
         try:
             with requests.Session() as session:

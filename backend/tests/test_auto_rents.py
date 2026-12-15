@@ -14,7 +14,7 @@ from backend.app.config.city_config import CityConfigRegistry
 from backend.app.db.rent_contract import parse_instant
 from backend.app.demo import select_rows
 from backend.collection import name_search as ns
-from backend.collection import target_quotes
+from backend.collection import target_quotes, rent_index
 from backend.tests.wp2_fixtures import home
 from web_demo.auto_rents import priced_city
 
@@ -88,6 +88,9 @@ def test_unverified_baseline_stays_intact_then_replays_verified_ids_once(city, m
     save(city, [2500, 3500, 6000])
     assert priced_city(city, "entire").mean_groups[UNIT]["H"].rent == 2000
     monkeypatch.setattr(target_quotes, "baseline", lambda *_: ({"H": [old]}, set()))
+    audit = ns.ROOT_DIR / "baseline/shanghai/research.db"
+    audit.parent.mkdir(parents=True, exist_ok=True)
+    audit.touch()
     view = priced_city(city, "entire")
     assert view.mean_groups[UNIT]["H"].independent_sample_count == 3
     assert view.mean_groups[UNIT]["H"].rent == 4000 and view.auto_quotes["H"]["new_ids"] == 2
@@ -102,7 +105,7 @@ def test_empty_expired_ambiguous_and_review_only_results_do_not_create_offers(ci
     save(city, [60000], area=150)
     pending = priced_city(city, "entire")
     assert pending.auto_quotes["H"]["needs_review"] and not pending.mean_groups
-    save(city, [3000], at="2026-12-14T00:00:00Z")
+    save(city, [3000], at="2026-12-07T00:00:00Z")
     assert priced_city(city, "entire").rent_version == city.rent_version
     save(city, [3000])
     city.area_groups[AREA]["other"] = replace(city.area_groups[AREA]["H"], id="other")
@@ -115,3 +118,31 @@ def test_room_quotes_do_not_change_entire_or_inherit_its_area(city):
     rooms = priced_city(city, "shared")
     selected, quotes, _, _ = select_rows(rooms, "any", "shared", "listing", "community_mean", 1)
     assert selected["H"].rent == 1900 and quotes["H"]["area_median"] is None
+
+
+def test_precomputed_means_survive_empty_refresh_until_cutoff(city, monkeypatch):
+    save(city, [3500, 4100], at="2026-12-13T01:00:00Z")
+    [row] = rent_index.sync(city, "entire")
+    assert row["origin"] == "lookup"
+    with closing(ns.connect()) as db:
+        assert db.execute("SELECT mean_rent,n FROM community_prices").fetchall() == [(3800, 2)]
+    assert ns.lookup(city.cfg, "entire", dict(ROW, searchable=True), "fang", wait=True) == "priced"
+    save(city, [])
+    [prior] = rent_index.sync(city, "entire")
+    assert (prior["origin"], prior["mean"], prior["observed_to"]) == ("retained", 3800, "2026-12-13")
+    with monkeypatch.context() as m:
+        m.setattr(rent_index, "include_quotes", lambda *a, **kw: pytest.fail("Rebuilt unchanged prices"))
+        assert rent_index.sync(city, "entire") == [prior]
+    monkeypatch.setattr(ns.time, "time", lambda: parse_instant("2026-12-27T01:00:00Z").timestamp())
+    [expired] = rent_index.sync(city, "entire")
+    assert expired["mean"] is None and expired["n"] == 0
+
+
+def test_new_period_uses_fresh_standalone_quote(city):
+    h = city.area_groups.pop(AREA)["H"]
+    city.mean_groups[UNIT] = {
+        "H": replace(h, rent=2000, independent_sample_count=1, observed_to=date(2026, 12, 1))
+    }
+    save(city, [3500, 4100])
+    [row] = rent_index.sync(city, "entire")
+    assert (row["mean"], row["n"], row["observed_from"]) == (3800, 2, "2026-12-15")

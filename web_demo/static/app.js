@@ -290,7 +290,7 @@ async function drawRecommendations(b, r, kept = null) {
   }
   if (b.price_mode === 'community_mean') {
     const entry =
-      '<div class="between hint lookup-entry"><div class="lookup-state"><span id="priceState" role="status">已使用本地和缓存均价。提交条件后自动补查缺价小区。</span>' +
+      '<div class="between hint lookup-entry"><div class="lookup-state"><span id="priceState" role="status">已读取本机均价库。提交后只补查通勤范围内缺价的小区。</span>' +
       btn('stopPrices', '停止补查', 'subtle', 'id="stopPrices" hidden') +
       '</div>' +
       btn('commutePrices', '查看均价明细 ' + icon('right', 14), 'plain') +
@@ -706,7 +706,7 @@ async function help() {
     <p>观测截至 ${stamp()}。仅覆盖部分公开挂牌，无法确认当前是否在租。标注“估”的价格来自近邻校正或区域参考。样本数不足 6 条请谨慎核对。</p>
     <h3>筛选和排序</h3><p>按同一版本计算，先满足预算、住宅步行到站及每人单程上限，再分别找月租最低、单程时间之和最小、两人时间差最小、综合成本最低的方案。同一小区可同时胜出。双人模式代表两个工作地点，合租价格只对应一间。</p>
     <p>月综合成本 = 月租 + 每人往返地铁费 + 时间折价。所有路线依据静态路网，等车、票价及两端步行均为估算。接驳虚线仅为示意。路线策略不含公交和驾车。</p>
-    <h3>隐私与来源</h3><p>提交小区均价方案后，本机后端会自动补查通勤范围内缺价小区。只向对应平台提交区县和公开小区名，不发送工作地点。按站点缓存 24 小时。可随时停止补查。默认不保存精确查询。收藏和开启历史后，会在此浏览器保存相应查询参数，可在“我的收藏”中清除。分享图只保留汇总值。</p>
+    <h3>隐私与来源</h3><p>提交小区均价方案后，本机后端会自动补查通勤范围内缺价小区。只向对应平台提交区县和公开小区名，不发送工作地点。均价库定期更新，7 天内已查空的来源也会跳过。可随时停止补查。默认不保存精确查询。收藏和开启历史后，会在此浏览器保存相应查询参数，可在“我的收藏”中清除。分享图只保留汇总值。</p>
     <small>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> · ODbL 1.0<br>版本 ${esc(d.release_id)} · <a href="/openapi.json" target="_blank">接口契约</a></small>`;
 }
 

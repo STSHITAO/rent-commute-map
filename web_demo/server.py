@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 
 from backend.app.demo import _city, _quoted, create_demo_app, select_rows
 from backend.app.demo_data import DATA
+from backend.collection import rent_index
 from backend.app.engine.moving_baseline import current_baseline, theoretical_rent
 from backend.app.engine.optimizer import FullCohortOptimizer
 from backend.app.schemas.demo import DemoRequest, DemoScheme
@@ -99,7 +100,8 @@ def start_lookup(body: DemoRequest, request: Request):
     lookup.require_local_request(request)
     city, works = context(body)
     result = lookup.shortlist(body, city, works)
-    token = queue.start(city.cfg, body.rental_type, result["items"])
+    index = {r["community_id"]: r for r in rent_index.sync(city, body.rental_type)}
+    token = queue.start(city.cfg, body.rental_type, result["items"], index=index)
     return dict(token=token, reachable=result["reachable"], missing=result["no_price"], **queue.status(token))
 
 

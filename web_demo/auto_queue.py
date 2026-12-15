@@ -8,6 +8,7 @@ from threading import Event, Lock
 from time import monotonic
 
 from backend.collection import name_search as ns
+from backend.collection.rent_index import REFRESH_DAYS
 
 
 @dataclass
@@ -62,7 +63,7 @@ class Queue:
             return None
         return job
 
-    def start(self, cfg, mode, rows):
+    def start(self, cfg, mode, rows, *, index=None):
         missing = {r["community_id"]: r for r in rows if r["baseline_n"] == 0}
         public = [
             {k: r[k] for k in ("community_id", "district", "name", "searchable")}
@@ -70,13 +71,23 @@ class Queue:
             if r["searchable"]
         ]
         sources = ns.sources(cfg.city_id, mode)
-        pages = ns.pages(cfg.city_id, mode, public) if sources and public else {}
+        pages = ns.pages(cfg.city_id, mode, public) if index is None and sources and public else {}
         todo = {s: deque() for s in sources}
         checked = set()
         cached = 0
         for row in public:
             cid = row["community_id"]
-            hits = {p["source"] for p in pages.get(cid, ())}
+            if index is None:
+                hits = {p["source"] for p in pages.get(cid, ())}
+            else:
+                item = index[cid]
+                if item["mean"] is not None:
+                    checked.add(cid)
+                    cached += 1
+                    continue
+                hits = {
+                    s for s, at in item["checked"].items() if 0 <= ns.time.time() - at < REFRESH_DAYS * 86400
+                }
             if hits:
                 checked.add(cid)
                 cached += hits >= sources.keys()
@@ -113,7 +124,9 @@ class Queue:
         revision = False
         try:
             result = ns.lookup(job.cfg, job.mode, row, source, wait=True)
-            if result in ("done", "cached"):
+            if result == "priced":
+                revision = True
+            elif result in ("done", "cached"):
                 page = ns.pages(job.cfg.city_id, job.mode, [row]).get(row["community_id"], ())
                 revision = any(p["rows"] for p in page if p["source"] == source)
         except Exception:
@@ -126,7 +139,7 @@ class Queue:
             if not self._live(token):
                 return
             items = job.todo[source]
-            if result not in ("done", "cached", "unsupported"):
+            if result not in ("done", "cached", "priced", "unsupported"):
                 job.failed.add(source)
                 job.interrupted.update(r["community_id"] for r in items)
                 items.clear()

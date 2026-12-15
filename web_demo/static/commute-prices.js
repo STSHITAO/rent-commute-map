@@ -21,13 +21,13 @@ export async function commutePrices(root, body, endpoint) {
   ];
   const size = 10;
   let page = 0;
-  root.innerHTML = `<div class="hint">本地目录 ${num(data.directory)} 个小区，${num(data.walkable)} 个步行可到站，<b>${num(data.reachable)} 个符合通勤限制</b>。其中原有 ${num(data.no_price)} 个缺价。${body.workplaces.length === 2 ? '按较长一程从短到长排列，再看合计时间。' : '按单程从短到长排列。'}</div>
+  root.innerHTML = `<div class="hint">本地目录 ${num(data.directory)} 个小区，${num(data.walkable)} 个步行可到站，<b>${num(data.reachable)} 个符合通勤限制</b>。原缺价 ${num(data.no_price)} 个，当前仍缺价 ${num(items.filter((r) => !r.n).length)} 个。${body.workplaces.length === 2 ? '按较长一程从短到长排列，再看合计时间。' : '按单程从短到长排列。'}</div>
     <p>${body.rental_type === 'shared' ? '合租每间' : '整租每套'}月均价 · 不限户型 · 预算 ${yen(body.max_monthly_rent)} · 至少 ${floor} 条。${body.moving ? '此处仅比较通勤与租金，未套用搬家限制。' : ''}</p>
     <div class="listtools">
       <select aria-label="筛选通勤小区" id="scopeFilter"></select>
       <input aria-label="查找小区或区县" type="search" placeholder="查找小区或区县" />
     </div>
-    <p id="scopeHelp"><small>${sources.length ? '计算时自动向' + esc(names(sources)) + '补查缺价小区，只发送区县和公开小区名，缓存 24 小时。' : '当前城市与租赁方式暂时只支持本地均价。'}均价按去重挂牌计算。此表与本次推荐使用相同价格，打开时暂停刷新显示，后台仍在查询。</small></p>
+    <p id="scopeHelp"><small>${sources.length ? '先读本机均价库，再向' + esc(names(sources)) + '补查缺价小区，只发送区县和公开小区名，7 天内已查空的来源也会跳过。' : '当前城市与租赁方式暂时只支持本地均价。'}均价按去重挂牌计算。此表与本次推荐使用相同价格，打开时暂停刷新显示，后台仍在查询。</small></p>
     <div class="scopeRows"></div>`;
   const select = root.querySelector('select'),
     input = root.querySelector('input'),
@@ -43,13 +43,23 @@ export async function commutePrices(root, body, endpoint) {
         : q
           ? '无有效同名挂牌'
           : '本地样本';
-    const info = quoted ? (q.status === 'merged' ? '合并去重' : '本次查到') : q ? '原样本' : '';
+    const info = quoted
+      ? q.retained
+        ? '沿用上次均价'
+        : q.status === 'merged'
+          ? '合并去重'
+          : '库中均价'
+      : q
+        ? '原样本'
+        : '';
     const label = valid(r)
       ? fits(r)
         ? '达标'
         : '补查后达标'
       : !r.n
-        ? '待查价'
+        ? ready
+          ? '暂无报价'
+          : '待查价'
         : r.mean > body.max_monthly_rent
           ? '超预算'
           : '样本不足';
@@ -59,7 +69,7 @@ export async function commutePrices(root, body, endpoint) {
       ${r.minutes.map((m) => ' <td>' + time(m) + '</td>').join('')}
       <td>${r.baseline_n ? yen(r.baseline_mean) : '缺价'}<small>${r.baseline_n} 条</small></td>
       <td><b>${r.n ? yen(r.mean) : '暂无'}</b><small>${q?.needs_review ? '价格异常，待核实 · ' : ''}${info} ${r.n} 条 · ${label}</small></td>
-      <td>${lookup}<small>${q || r.n ? esc(provenance) : ''} ${esc(q?.checked_day || r.baseline_day)}</small></td>
+      <td>${lookup}<small>${q || r.n ? esc(provenance) : ''} ${esc(q?.observed_to || q?.checked_day || r.baseline_day)}</small></td>
     </tr>`;
   };
   function draw() {
