@@ -19,7 +19,7 @@
 
 - `data/local/wp4b/target/lists.sqlite` 的 `community_prices` 表按城市、小区、整租或合租建档，含均价、样本数、观测区间、来源与各站上次成功查询时间。空价为 NULL。相同名称需通过区县及唯一性检查。仅对已接入来源的产品安排外部请求。按来源记录是否查过，优先未查、缺价、便于地铁接驳的小区。不同站点并行，同一站点的整租和合租交替查询。
 - 后台按 7 天周期筛选到期项，已确认的空页同样冷却 7 天。调度周期不保证每个小区都能在一周内获得新报价。失败不算空页，当前轮暂停对应来源，下次优先处理未尝试小区。窗口内暂无新记录时，可沿用最近一次有效补查均价至观测满 14 天，保留观测日和标记。之后回到本地底表或缺价。用户提交只补查通勤范围内仍缺价且来源未查或到期的记录。
-- 每个成功页面单独落盘，约每分钟汇总一次到 `refresh-status.json`，日志位于同目录 `refresh.log`。读取时如有新页面则重算相应城市及租赁方式。统计中的 `priced` 包含低样本，`at_least_three` 对应默认门槛。可用 `conda run --no-capture-output -n pytorch-gpu python -B -m backend.scripts.refresh_rents` 只用本机数据更新均价索引和查看计划。追加 `--collect --minutes 3 --limit-per-source 2` 可小规模联网验证。
+- 每个成功页面单独落盘，约每分钟汇总一次到 `refresh-status.json`，运行事件和重复任务跳过记录写入同目录 `refresh-events.log`。读取时如有新页面则重算相应城市及租赁方式。统计中的 `priced` 包含低样本，`at_least_three` 对应默认门槛。可用 `conda run --no-capture-output -n pytorch-gpu python -B -m backend.scripts.refresh_rents` 只用本机数据更新均价索引和查看计划。追加 `--collect --minutes 3 --limit-per-source 2` 可小规模联网验证。
 
 ## 在本机网页按通勤范围自动补查
 

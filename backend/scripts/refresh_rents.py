@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import logging
 from collections import defaultdict, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing
@@ -15,6 +16,7 @@ from backend.app.db.rent_contract import local_day, timestamp
 from backend.collection import name_search as ns
 from backend.collection import rent_index
 
+LOG = logging.getLogger(__name__)
 MODES = ("entire", "shared")
 REFRESH_DAYS = rent_index.REFRESH_DAYS
 
@@ -203,18 +205,31 @@ def main():
     if args.status and status.exists():
         print(status.read_text(encoding="utf-8").strip())
         return
+    if args.collect:
+        # cmd.exe redirection exclusively locks logs before the job can check the worker lock.
+        logging.basicConfig(
+            filename=ns.ROOT_DIR / "refresh-events.log",
+            encoding="utf-8",
+            format="%(asctime)s %(levelname)s %(message)s",
+        )
+        LOG.setLevel(logging.INFO)
     with ExitStack() as stack:
         try:
             stack.enter_context(locked_file(ns.ROOT_DIR / "refresh.lock"))
         except (BlockingIOError, PermissionError):
+            LOG.info("Skipped refresh: worker lock busy")
             print(json.dumps({"state": "locked"}))
             return
+        if args.collect:
+            LOG.info("Starting refresh with a %s minute budget", args.minutes)
         result = run(
             rent_index.open_inventory(),
             collect=args.collect,
             minutes=args.minutes,
             limit=args.limit_per_source,
         )
+        if args.collect:
+            LOG.info("Finished refresh in %s seconds", result["elapsed_seconds"])
         print(json.dumps(result, ensure_ascii=False, sort_keys=True), flush=True)
 
 

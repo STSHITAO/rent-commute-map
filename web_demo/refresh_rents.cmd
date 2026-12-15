@@ -10,7 +10,7 @@ if /i "%~1"=="status" goto status
 set "minutes=180"
 if /i "%~1"=="initial" set "minutes=600"
 if not "%~1"=="" if /i not "%~1"=="initial" exit /b 2
-call conda run --no-capture-output -n pytorch-gpu python -B -m backend.scripts.refresh_rents --collect --minutes %minutes% >>"%target%\refresh.log" 2>&1
+call conda run --no-capture-output -n pytorch-gpu python -B -m backend.scripts.refresh_rents --collect --minutes %minutes%
 exit /b %ERRORLEVEL%
 :status
 call conda run --no-capture-output -n pytorch-gpu python -B -m backend.scripts.refresh_rents --status
